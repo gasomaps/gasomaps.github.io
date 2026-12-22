@@ -1,5 +1,6 @@
 import * as maplibregl from './lib/maplibre-gl.mjs';
 import { estado } from './horario.js';
+import { crearIndice, buscarTexto } from './buscador.js';
 
 const $ = id => document.getElementById(id);
 const CARBURANTES = { g95: 'Gasolina 95', g98: 'Gasolina 98', diesel: 'Diésel', dieselplus: 'Diésel premium' };
@@ -8,6 +9,7 @@ const KM_MAX = 50;       // farthest station ever listed
 const KM_OPCIONES = 25;  // best options stay within this, unless there is nothing
 const DISTANCIAS = [5, 10, 25, 50];
 const oscuro = matchMedia('(prefers-color-scheme: dark)');
+const esOscuro = () => document.documentElement.dataset.tema === 'oscuro';
 const ancho = matchMedia('(min-width: 900px)');
 const esAndroid = /Android/i.test(navigator.userAgent);
 
@@ -35,6 +37,9 @@ let minimo = 0;         // cheapest price among the stations considered
 let idOpcion = null;    // the one shown big
 let pines = [];
 let idsPines = '';
+let aro = null;            // ring around the station whose card is open
+let indice = null;         // text index, built on the first search
+let verBusqueda = 3;
 let cortes = [0, 0];
 
 const euros = p => p.toFixed(3).replace('.', ',');
@@ -68,6 +73,7 @@ function distancia(a, b) {
 async function cargarDatos() {
   errorDatos = false;
   const primera = !datos;
+  indice = null;
   try {
     const r = await fetch('datos/precios.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
@@ -173,7 +179,7 @@ function pintarLista() {
   if (!opciones.some(x => x.e.id === idOpcion)) idOpcion = opciones[0]?.e.id ?? null;
   marcarOpciones();
   $('lista').replaceChildren();
-  $('lista').className = porPrecio ? '' : 'opciones';
+  $('lista').className = porPrecio ? 'filas' : 'filas opciones';
   $('mas').hidden = true;
   $('guia').hidden = true;
   document.querySelector('.modos').hidden = !cerca;
@@ -307,7 +313,7 @@ function puntosMapa() {
 }
 
 const color = nombre => getComputedStyle(document.documentElement).getPropertyValue(nombre).trim();
-const estiloMapa = () => `https://tiles.openfreemap.org/styles/${oscuro.matches ? 'dark' : 'positron'}`;
+const estiloMapa = () => `https://tiles.openfreemap.org/styles/${esOscuro() ? 'dark' : 'positron'}`;
 const colorPrecio = () => ['step', ['get', 'p'], color('--barato'), cortes[0], color('--medio'), cortes[1], color('--caro')];
 
 function capas() {
@@ -417,7 +423,6 @@ function crearMapa() {
   mapa.on('mousemove', ev => {
     if (mapa.getLayer('puntos')) mapa.getCanvas().style.cursor = mapa.queryRenderedFeatures(ev.point, { layers: ['puntos'] }).length ? 'pointer' : '';
   });
-  oscuro.addEventListener('change', () => mapa.setStyle(estiloMapa(), { diff: false }));
 }
 
 function pintarMapa() {
@@ -443,6 +448,10 @@ function encuadrar() {
 function abrirFicha(e, mover) {
   if (!e) return;
   elegida = e;
+  if (mapa) {
+    aro ||= new maplibregl.Marker({ element: el('div', { className: 'aro' }) });
+    aro.setLngLat([e.lon, e.lat]).addTo(mapa);
+  }
   const st = estado(e.horario, e.provincia);
   const precios = el('dl');
   for (const [k, nombre] of Object.entries(CARBURANTES)) {
@@ -464,13 +473,50 @@ function abrirFicha(e, mover) {
 }
 function cerrarFicha() {
   elegida = null;
+  aro?.remove();
   $('ficha').hidden = true;
   $('leyenda').hidden = false;
   mapa?.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
 }
 
+// ---------- Search ----------
+function pintarBusqueda() {
+  if ($('buscador').hidden) return;
+  const texto = $('texto').value.trim();
+  const nota = $('nota-busqueda');
+  $('encontradas').replaceChildren();
+  $('mas-encontradas').hidden = true;
+  if (!datos) { nota.textContent = 'Cargando precios…'; return; }
+  if (texto.length < 2) { nota.textContent = 'Por ejemplo: «Costco», «Eroski Leioa» o «Repsol Getxo».'; return; }
+  indice ||= crearIndice(datos.estaciones);
+  const { resultados, falta } = buscarTexto(indice, texto, e => (centro ? distancia(centro, e) : 0));
+  const orden = centro ? 'de más cerca a más lejos' : 'sin ordenar por cercanía, porque no sé dónde estás';
+  nota.textContent = !resultados.length ? `No encuentro ninguna gasolinera con «${texto}». Prueba con la marca o el pueblo.`
+    : falta ? `No hay ninguna que coincida con «${texto}». Sin «${falta}» salen estas, ${orden}:`
+      : `${resultados.length === 1 ? '1 gasolinera' : `${resultados.length} gasolineras`}${resultados.length > 1 ? `, ${orden}` : ''}:`;
+  const c = ajustes.carburante;
+  $('encontradas').append(...resultados.slice(0, verBusqueda).map(({ e, km }) => {
+    const st = estado(e.horario, e.provincia);
+    return el('li', {}, el('button', { type: 'button', onclick: () => { $('texto').blur(); irA('mapa'); abrirFicha(e, true); } },
+      el('b', { textContent: marca(e.rotulo) }),
+      el('span', { className: 'precio', textContent: c ? (e[c] ? euros(e[c]) : '–') : '' }),
+      el('span', { className: 'detalle' }, `${centro ? `${kms(km)} · ` : ''}${e.municipio} · ${bonito(e.direccion)} · `, el('span', { className: st.tipo, textContent: st.texto }))));
+  }));
+  $('mas-encontradas').hidden = resultados.length <= verBusqueda;
+}
+function abrirBuscador(abrir) {
+  $('buscador').hidden = !abrir;
+  $('lupa').setAttribute('aria-expanded', abrir);
+  if (!abrir) return;
+  verBusqueda = 3;
+  $('texto').focus();
+  $('texto').select();
+  pintarBusqueda();
+}
+
 // ---------- Controls ----------
 function irA(vista) {
+  abrirBuscador(false);
   document.body.dataset.vista = vista;
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.ir === vista);
 }
@@ -483,6 +529,7 @@ function pintarControles() {
 function actualizar() {
   pintarControles();
   pintarLista();
+  pintarBusqueda();
   pintarMapa();
   if (elegida) abrirFicha(elegida);
 }
@@ -499,6 +546,22 @@ document.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click'
 $('km').addEventListener('change', e => { ajustes.listaKm = Number(e.target.value); mostradas = POR_PAGINA; guardar(); pintarLista(); });
 $('abiertas').addEventListener('change', e => { ajustes.abiertas = e.target.checked; guardar(); pintarLista(); });
 $('mas').addEventListener('click', () => { mostradas += POR_PAGINA; pintarLista(); });
+// Light or dark. `ponerTema` lives in index.html because it has to run before the first paint.
+function pintarTema() {
+  const antes = esOscuro();
+  ponerTema();
+  if (ajustes.tema) document.documentElement.dataset.tema = ajustes.tema;   // also when nothing can be saved
+  $('tema').setAttribute('aria-label', esOscuro() ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro');
+  if (mapa && antes !== esOscuro()) mapa.setStyle(estiloMapa(), { diff: false });
+}
+$('tema').addEventListener('click', () => { ajustes.tema = esOscuro() ? 'claro' : 'oscuro'; guardar(); pintarTema(); });
+oscuro.addEventListener('change', pintarTema);
+$('lupa').addEventListener('click', () => abrirBuscador($('buscador').hidden));
+$('cerrar-buscador').addEventListener('click', () => { abrirBuscador(false); $('lupa').focus(); });
+$('buscador').addEventListener('keydown', e => { if (e.key === 'Escape') { abrirBuscador(false); $('lupa').focus(); } });
+$('texto').addEventListener('input', () => { verBusqueda = 3; pintarBusqueda(); });
+$('form-buscar').addEventListener('submit', e => { e.preventDefault(); $('texto').blur(); });
+$('mas-encontradas').addEventListener('click', () => { verBusqueda += POR_PAGINA; pintarBusqueda(); });
 $('ubicar').addEventListener('click', ubicar);
 $('aqui').addEventListener('click', () => {
   if (!mapa) return;
@@ -539,6 +602,7 @@ window.addEventListener('appinstalled', () => { avisoInstalar = null; $('instala
 navigator.serviceWorker?.register('sw.js').catch(e => console.warn('Sin modo sin conexión:', e.message));
 
 irA('cerca');
+pintarTema();
 pintarInstalar();
 pintarControles();
 pintarLista();

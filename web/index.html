@@ -9,8 +9,18 @@
   <meta name="robots" content="noindex">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#eef2f1" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0f1817" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#eef2f1">
+  <script>
+    // Before anything is drawn, so the wrong colours never flash. Without a choice, follow the phone.
+    function ponerTema() {
+      let t = "";
+      try { t = JSON.parse(localStorage.getItem("ajustes") || "{}").tema; } catch { /* private mode */ }
+      if (t !== "claro" && t !== "oscuro") t = matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+      document.documentElement.dataset.tema = t;
+      document.querySelector("meta[name=theme-color]").content = t === "oscuro" ? "#0f1817" : "#eef2f1";
+    }
+    ponerTema();
+  </script>
   <link rel="icon" href="icono.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="iconos/icono-180.png">
   <link rel="manifest" href="manifest.json">
@@ -23,7 +33,7 @@
 </head>
 <body data-vista="cerca">
   <header>
-    <div class="nombre"><img src="icono.svg" alt="" width="30" height="30">Gasomaps</div>
+    <div class="nombre"><img src="icono.svg" alt="" width="30" height="30">Gasomaps<button type="button" id="tema" class="icono"><svg class="luna" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg><svg class="sol" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg></button><button type="button" id="lupa" class="icono" aria-label="Buscar una gasolinera" aria-expanded="false" aria-controls="buscador"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button></div>
     <div class="carburantes" role="group" aria-label="Carburante">
       <button type="button" data-carburante="g95">95</button>
       <button type="button" data-carburante="g98">98</button>
@@ -33,6 +43,15 @@
   </header>
 
   <main>
+    <section id="buscador" aria-label="Buscar una gasolinera" hidden>
+      <form role="search" id="form-buscar">
+        <input id="texto" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Marca, pueblo o calle" aria-label="Marca, pueblo o calle">
+        <button type="button" id="cerrar-buscador">Cerrar</button>
+      </form>
+      <p id="nota-busqueda" role="status"></p>
+      <ol id="encontradas" class="filas"></ol>
+      <button type="button" id="mas-encontradas" class="secundario" hidden>Ver más</button>
+    </section>
     <section id="cerca" aria-label="Gasolineras cerca">
       <div id="aviso" role="status" hidden></div>
       <div class="modos" role="group" aria-label="Forma de ver las gasolineras">
@@ -45,7 +64,7 @@
       </div>
       <div id="resultado" aria-live="polite"></div>
       <p id="guia">Cuanto más lejos, más barato:</p>
-      <ol id="lista"></ol>
+      <ol id="lista" class="filas"></ol>
       <button type="button" id="mas" class="secundario" hidden>Ver más</button>
       <p id="fecha"></p>
       <details id="instalar" hidden>
