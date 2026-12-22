@@ -1,0 +1,39 @@
+name: Actualizar precios y publicar
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 * * * *' # every hour, at minute 17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.publicar.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: pages
+        uses: actions/configure-pages@v6
+      - name: Descargar precios del Ministerio
+        shell: pwsh
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: ./robot/actualizar.ps1 -CopiaPublicada "$env:BASE_URL/datos/precios.json"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: publicar
+        uses: actions/deploy-pages@v5
