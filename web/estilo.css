@@ -42,6 +42,11 @@ body[data-vista="cerca"] #zona-mapa { visibility: hidden; }
 
 #aviso { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--duda); border-radius: 8px; color: var(--duda); }
 .mejor { padding: 18px; border-radius: 14px; background: var(--panel); color: var(--panel-texto); }
+.etiqueta { display: inline-block; padding: 2px 9px; border-radius: 99px; background: var(--marca); color: var(--sobre-marca); font-size: 13px; font-weight: 650; }
+.mejor .etiqueta { margin: 0 0 8px; background: var(--cifra); color: #14211f; }
+#lista b .etiqueta { margin-left: 8px; vertical-align: 1px; }
+.elegir { display: grid; gap: 8px; }
+.elegir button { min-height: 52px; font-size: 17px; }
 .mejor h1 { margin: 0; font-size: 22px; line-height: 1.2; color: #fff; text-wrap: balance; }
 .mejor .cifra { margin: 6px 0 2px; font-size: clamp(56px, 19vw, 84px); line-height: 1; font-weight: 700; letter-spacing: -.03em; color: var(--cifra); font-variant-numeric: tabular-nums; }
 .mejor .cifra small { font-size: 20px; letter-spacing: 0; font-weight: 500; }

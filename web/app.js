@@ -30,6 +30,8 @@ let elegida = null;
 let mapa = null;
 let puntoYo = null;
 let opciones = [];      // best stations by distance, nearest first
+let kmMinimo = 0;       // distance to the nearest station considered
+let minimo = 0;         // cheapest price among the stations considered
 let idOpcion = null;    // the one shown big
 let pines = [];
 let idsPines = '';
@@ -111,12 +113,19 @@ function mejores(cerca) {
   if (!abiertas.length) abiertas = cerca.filter(x => x.st.tipo !== 'cerrada');
   if (abiertas.some(x => x.km <= KM_OPCIONES)) abiertas = abiertas.filter(x => x.km <= KM_OPCIONES);
   abiertas.sort((a, b) => a.km - b.km || mil(a) - mil(b));
+  minimo = Math.min(...abiertas.map(mil));
+  kmMinimo = abiertas[0]?.km ?? 0;
   for (let salto = 30; ; salto += 10) {        // thousandths of a euro: 3 cents, more if there are too many
     const pasos = [];
     for (const x of abiertas) if (!pasos.length || mil(pasos[pasos.length - 1]) - mil(x) >= salto) pasos.push(x);
     // Less than 1 km further for a better price: the nearer one adds nothing.
     const buenas = pasos.filter((x, i) => !pasos[i + 1] || pasos[i + 1].km - x.km >= 1);
-    if (buenas.length <= 5) return buenas;
+    if (buenas.length > 5) continue;
+    // If the very cheapest is just a bit further than the last one, show it instead.
+    const ultima = buenas[buenas.length - 1];
+    const ganga = abiertas.find(x => mil(x) === minimo);
+    if (buenas.length > 1 && mil(ultima) > minimo && ganga.km - ultima.km <= 2) buenas[buenas.length - 1] = ganga;
+    return buenas;
   }
 }
 function rutas(e) {
@@ -172,7 +181,8 @@ function pintarLista() {
 
   if (errorDatos) return caja.replaceChildren(tarjetaVacia('No se han podido cargar los precios', 'Comprueba tu conexión e inténtalo otra vez.', boton('Reintentar', cargarDatos)));
   if (!datos) return caja.replaceChildren(tarjetaVacia('Cargando precios…', ''));
-  if (!c) return caja.replaceChildren(tarjetaVacia('¿Qué carburante usas?', 'Elígelo arriba. Solo tendrás que hacerlo una vez.'));
+  if (!c) return caja.replaceChildren(tarjetaVacia('¿Qué carburante usas?', 'Podrás cambiarlo arriba cuando quieras.',
+    el('div', { className: 'elegir' }, ...Object.entries(CARBURANTES).map(([k, nombre]) => boton(nombre, () => elegirCarburante(k))))));
   if (ubicando) return caja.replaceChildren(tarjetaVacia('Buscando dónde estás…', ''));
   if (!centro) {
     return caja.replaceChildren(errorUbicacion
@@ -183,6 +193,16 @@ function pintarLista() {
   return porPrecio ? pintarPorPrecio(cerca) : pintarOpciones();
 }
 
+function etiqueta(i, corta) {
+  const ultima = i === opciones.length - 1;
+  const esMinimo = Math.round(opciones[i].e[ajustes.carburante] * 1000) === minimo;
+  const cercana = opciones[0].km - kmMinimo < 0.2 ? 'La más cercana' : 'La más cercana de estas';
+  const texto = !i ? (!ultima ? cercana : esMinimo ? 'La más barata de la zona' : cercana)
+    : ultima ? (esMinimo ? 'La más barata' : 'La más barata de estas') : '';
+  // Inside the list, "of these" is understood.
+  return texto ? el('span', { className: 'etiqueta', textContent: corta ? (i ? 'Más barata' : 'Más cercana') : texto }) : null;
+}
+
 function pintarOpciones() {
   const c = ajustes.carburante;
   if (!opciones.length) {
@@ -191,19 +211,23 @@ function pintarOpciones() {
   }
   const i = opciones.findIndex(x => x.e.id === idOpcion);
   const { e, km, st } = opciones[i];
-  const dif = Math.round((opciones[0].e[c] - e[c]) * 1000) / 10;
+  const ultima = opciones[opciones.length - 1];
+  const centimos = (a, b) => String(Math.round((a.e[c] - b.e[c]) * 1000) / 10).replace('.', ',');
+  const nota = i ? `${centimos(opciones[0], opciones[i])} céntimos por litro menos que la de ${kms(opciones[0].km)}`
+    : opciones.length > 1 ? `A ${kms(ultima.km)} hay otra ${centimos(opciones[0], ultima)} céntimos más barata` : '';
   $('resultado').replaceChildren(el('article', { className: 'mejor' },
+    etiqueta(i),
     el('h1', { textContent: marca(e.rotulo) }),
     pintarCifra(euros(e[c])),
-    el('p', { className: 'ahorro', textContent: i ? `${String(dif).replace('.', ',')} céntimos por litro menos que la opción más cercana` : 'La opción más cercana' }),
+    nota ? el('p', { className: 'ahorro', textContent: nota }) : null,
     el('p', {}, `A ${kms(km)} · `, el('span', { className: st.tipo, textContent: st.texto })),
     el('p', { textContent: `${bonito(e.direccion)}, ${e.municipio}` }),
     rutas(e)));
   if (opciones.length < 2) return;
   $('guia').hidden = false;
-  $('lista').append(...opciones.map(o => {
+  $('lista').append(...opciones.map((o, n) => {
     const b = el('button', { type: 'button', onclick: () => { elegirOpcion(o.e.id); $('cerca').scrollTo({ top: 0, behavior: quieto.matches ? 'auto' : 'smooth' }); } },
-      el('b', { textContent: `A ${kms(o.km)}` }),
+      el('b', {}, `A ${kms(o.km)}`, etiqueta(n, true)),
       el('span', { className: 'precio', textContent: euros(o.e[c]) }),
       el('span', { className: 'detalle', textContent: `${marca(o.e.rotulo)} · ${o.e.municipio}` }));
     b.setAttribute('aria-pressed', o.e.id === idOpcion);
@@ -462,14 +486,15 @@ function actualizar() {
   pintarMapa();
   if (elegida) abrirFicha(elegida);
 }
-document.querySelectorAll('[data-carburante]').forEach(b => b.addEventListener('click', () => {
-  ajustes.carburante = b.dataset.carburante;
+function elegirCarburante(c) {
+  ajustes.carburante = c;
   mostradas = POR_PAGINA;
   idOpcion = null;
   guardar();
   actualizar();
   if (!elegida) encuadrar();
-}));
+}
+document.querySelectorAll('[data-carburante]').forEach(b => b.addEventListener('click', () => elegirCarburante(b.dataset.carburante)));
 document.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => cambiarModo(b.dataset.modo)));
 $('km').addEventListener('change', e => { ajustes.listaKm = Number(e.target.value); mostradas = POR_PAGINA; guardar(); pintarLista(); });
 $('abiertas').addEventListener('change', e => { ajustes.abiertas = e.target.checked; guardar(); pintarLista(); });
