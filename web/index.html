@@ -11,34 +11,37 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#eef2f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1817" media="(prefers-color-scheme: dark)">
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="icono.svg" type="image/svg+xml">
   <link rel="stylesheet" href="lib/maplibre-gl.css">
   <link rel="stylesheet" href="estilo.css">
 </head>
 <body data-vista="cerca">
   <header>
-    <div class="nombre">Gasomaps</div>
+    <div class="nombre"><img src="icono.svg" alt="" width="30" height="30">Gasomaps</div>
     <div class="carburantes" role="group" aria-label="Carburante">
       <button type="button" data-carburante="g95">95</button>
       <button type="button" data-carburante="g98">98</button>
       <button type="button" data-carburante="diesel">Diésel</button>
       <button type="button" data-carburante="dieselplus">Diésel premium</button>
     </div>
-    <div class="radio">
-      <label for="radio">Radio</label>
-      <input id="radio" type="range" min="1" max="100" step="1">
-      <span class="km"><input id="km" type="number" inputmode="numeric" min="1" max="100" aria-label="Radio en kilómetros"> km</span>
-    </div>
   </header>
 
   <main>
-    <section id="cerca" aria-label="Más baratas cerca">
+    <section id="cerca" aria-label="Gasolineras cerca">
       <div id="aviso" role="status" hidden></div>
+      <div class="modos" role="group" aria-label="Forma de ver las gasolineras">
+        <button type="button" data-modo="opciones">Mejores opciones</button>
+        <button type="button" data-modo="precio">Por precio</button>
+      </div>
+      <div class="filtros" id="filtros">
+        <label>Hasta <select id="km"><option value="5">5 km</option><option value="10">10 km</option><option value="25">25 km</option><option value="50">50 km</option></select></label>
+        <label><input type="checkbox" id="abiertas"> Ocultar cerradas</label>
+      </div>
       <div id="resultado" aria-live="polite"></div>
-      <p id="fecha"></p>
-      <label class="opcion"><input type="checkbox" id="abiertas"> Ocultar las cerradas ahora</label>
+      <p id="guia">Cuanto más lejos, más barato:</p>
       <ol id="lista"></ol>
       <button type="button" id="mas" class="secundario" hidden>Ver más</button>
+      <p id="fecha"></p>
       <footer>
         <p>Fuente: Ministerio para la Transición Ecológica y el Reto Demográfico. Distancias en línea recta. Los horarios no tienen en cuenta los festivos.</p>
         <p>Tu ubicación se usa solo en este dispositivo: no se guarda ni se envía.</p>
@@ -57,7 +60,7 @@
   </main>
 
   <nav aria-label="Vistas">
-    <button type="button" data-ir="cerca">Más baratas</button>
+    <button type="button" data-ir="cerca">Gasolineras</button>
     <button type="button" data-ir="mapa">Mapa</button>
   </nav>
   <script type="module" src="app.js"></script>

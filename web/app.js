@@ -4,15 +4,20 @@ import { estado } from './horario.js';
 const $ = id => document.getElementById(id);
 const CARBURANTES = { g95: 'Gasolina 95', g98: 'Gasolina 98', diesel: 'Diésel', dieselplus: 'Diésel premium' };
 const POR_PAGINA = 20;
+const KM_MAX = 50;       // farthest station ever listed
+const KM_OPCIONES = 25;  // best options stay within this, unless there is nothing
+const DISTANCIAS = [5, 10, 25, 50];
 const oscuro = matchMedia('(prefers-color-scheme: dark)');
 const ancho = matchMedia('(min-width: 900px)');
 const esAndroid = /Android/i.test(navigator.userAgent);
 
 // Only preferences are remembered. The location lives in `centro` and disappears on closing.
-const ajustes = { carburante: '', km: 10, abiertas: true };
+const ajustes = { carburante: '', modo: 'opciones', listaKm: 10, abiertas: true };
 try { Object.assign(ajustes, JSON.parse(localStorage.getItem('ajustes') || '{}')); } catch { /* private mode */ }
 if (!CARBURANTES[ajustes.carburante]) ajustes.carburante = '';
-ajustes.km = limitarKm(ajustes.km);
+if (ajustes.modo !== 'precio') ajustes.modo = 'opciones';
+if (!DISTANCIAS.includes(ajustes.listaKm)) ajustes.listaKm = 10;
+delete ajustes.km;
 const guardar = () => { try { localStorage.setItem('ajustes', JSON.stringify(ajustes)); } catch { /* private mode */ } };
 
 let datos = null;       // { fecha, descargado, estaciones: [...] }
@@ -24,9 +29,12 @@ let mostradas = POR_PAGINA;
 let elegida = null;
 let mapa = null;
 let puntoYo = null;
+let opciones = [];      // best stations by distance, nearest first
+let idOpcion = null;    // the one shown big
+let pines = [];
+let idsPines = '';
 let cortes = [0, 0];
 
-function limitarKm(v) { return Math.min(100, Math.max(1, Math.round(Number(v)) || 10)); }
 const euros = p => p.toFixed(3).replace('.', ',');
 const kms = d => `${d.toFixed(1).replace('.', ',')} km`;
 
@@ -57,6 +65,7 @@ function distancia(a, b) {
 
 async function cargarDatos() {
   errorDatos = false;
+  const primera = !datos;
   try {
     const r = await fetch('datos/precios.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
@@ -69,6 +78,7 @@ async function cargarDatos() {
   }
   pintarFecha();
   actualizar();
+  if (primera) encuadrar();
 }
 
 function pintarFecha() {
@@ -85,20 +95,30 @@ function pintarFecha() {
 function buscar() {
   const c = ajustes.carburante;
   if (!datos || !centro || !c) return null;
-  const enRadio = [];
+  const cerca = [];
   for (const e of datos.estaciones) {
-    if (!e[c] || Math.abs(e.lat - centro.lat) > ajustes.km / 110) continue;
+    if (!e[c] || Math.abs(e.lat - centro.lat) > KM_MAX / 110) continue;
     const km = distancia(centro, e);
-    if (km <= ajustes.km) enRadio.push({ e, km, st: estado(e.horario, e.provincia) });
+    if (km <= KM_MAX) cerca.push({ e, km, st: estado(e.horario, e.provincia) });
   }
-  enRadio.sort((a, b) => a.e[c] - b.e[c] || a.km - b.km);
-  const visibles = ajustes.abiertas ? enRadio.filter(x => x.st.tipo !== 'cerrada') : enRadio;
-  const media = enRadio.reduce((s, x) => s + x.e[c], 0) / enRadio.length;
-  // The big card needs certainty: prefer a station that is surely open.
-  const mejor = visibles.find(x => x.st.tipo === 'abierta') || visibles[0];
-  return { enRadio, visibles, media, mejor };
+  return cerca;
 }
 
+// From the nearest outwards, keep a station only if it is clearly cheaper than the previous one.
+function mejores(cerca) {
+  const mil = x => Math.round(x.e[ajustes.carburante] * 1000);
+  let abiertas = cerca.filter(x => x.st.tipo === 'abierta');
+  if (!abiertas.length) abiertas = cerca.filter(x => x.st.tipo !== 'cerrada');
+  if (abiertas.some(x => x.km <= KM_OPCIONES)) abiertas = abiertas.filter(x => x.km <= KM_OPCIONES);
+  abiertas.sort((a, b) => a.km - b.km || mil(a) - mil(b));
+  for (let salto = 30; ; salto += 10) {        // thousandths of a euro: 3 cents, more if there are too many
+    const pasos = [];
+    for (const x of abiertas) if (!pasos.length || mil(pasos[pasos.length - 1]) - mil(x) >= salto) pasos.push(x);
+    // Less than 1 km further for a better price: the nearer one adds nothing.
+    const buenas = pasos.filter((x, i) => !pasos[i + 1] || pasos[i + 1].km - x.km >= 1);
+    if (buenas.length <= 5) return buenas;
+  }
+}
 function rutas(e) {
   const d = `${e.lat},${e.lon}`;
   const enlace = (href, texto) => el('a', { href, target: '_blank', rel: 'noopener', textContent: texto });
@@ -113,13 +133,42 @@ function tarjetaVacia(titulo, texto, ...botones) {
 const boton = (texto, onclick, className = 'principal') => el('button', { type: 'button', className, textContent: texto, onclick });
 const botonMapa = () => boton('Elegir zona en el mapa', () => irA('mapa'), 'secundario');
 
+// The big price rolls like a petrol pump when it changes.
+const quieto = matchMedia('(prefers-reduced-motion: reduce)');
+let cifra = null, precioCifra = '';
+function pintarCifra(precio) {
+  if (cifra && precio === precioCifra) return cifra;     // same price: do not cut a roll in progress
+  const antes = quieto.matches ? '' : precioCifra;
+  precioCifra = precio;
+  cifra = el('div', { className: 'cifra' }, ...[...precio].map((n, i) => {
+    const a = antes[i];
+    if (!a || a === n || n === ',') return n;
+    const paso = n > a ? 1 : -1;
+    const tira = el('span', { className: 'tira' });
+    for (let d = +a; d !== +n + paso; d += paso) tira.append(el('span', { textContent: d }));
+    tira.setAttribute('aria-hidden', 'true');
+    const hueco = el('span', { className: 'rueda' }, el('span', { className: 'fija', textContent: n }), tira);
+    tira.animate([{ transform: 'none' }, { transform: `translateY(-${Math.abs(n - a)}em)` }],
+      { duration: 450, easing: 'cubic-bezier(.2, .7, .2, 1)', fill: 'forwards' }).onfinish = () => hueco.replaceWith(n);
+    return hueco;
+  }), el('small', { textContent: ' €/l' }));
+  return cifra;
+}
+
 function pintarLista() {
-  const res = buscar();
+  const cerca = buscar();
   const caja = $('resultado');
   const c = ajustes.carburante;
+  const porPrecio = ajustes.modo === 'precio';
+  opciones = cerca ? mejores(cerca) : [];
+  if (!opciones.some(x => x.e.id === idOpcion)) idOpcion = opciones[0]?.e.id ?? null;
+  marcarOpciones();
   $('lista').replaceChildren();
+  $('lista').className = porPrecio ? '' : 'opciones';
   $('mas').hidden = true;
-  document.querySelector('.opcion').hidden = !res || !res.enRadio.length;
+  $('guia').hidden = true;
+  document.querySelector('.modos').hidden = !cerca;
+  $('filtros').hidden = !cerca || !porPrecio;
 
   if (errorDatos) return caja.replaceChildren(tarjetaVacia('No se han podido cargar los precios', 'Comprueba tu conexión e inténtalo otra vez.', boton('Reintentar', cargarDatos)));
   if (!datos) return caja.replaceChildren(tarjetaVacia('Cargando precios…', ''));
@@ -128,35 +177,68 @@ function pintarLista() {
   if (!centro) {
     return caja.replaceChildren(errorUbicacion
       ? tarjetaVacia('No sé dónde estás', errorUbicacion, boton('Reintentar', ubicar), botonMapa())
-      : tarjetaVacia('Las más baratas cerca de ti', 'Tu ubicación se usa solo en este dispositivo.', boton('Usar mi ubicación', ubicar), botonMapa()));
+      : tarjetaVacia('Las mejores cerca de ti', 'Tu ubicación se usa solo en este dispositivo.', boton('Usar mi ubicación', ubicar), botonMapa()));
   }
-  if (!res.visibles.length) {
-    const cerradas = res.enRadio.length;
-    return caja.replaceChildren(tarjetaVacia(
-      cerradas ? 'Todas están cerradas ahora' : `No hay ${CARBURANTES[c].toLowerCase()} a menos de ${ajustes.km} km`,
-      cerradas ? `Hay ${cerradas} en tu radio. Amplíalo o muestra también las cerradas.` : 'Amplía el radio para ver más gasolineras.',
-      ajustes.km < 100 ? boton(`Ampliar a ${Math.min(100, ajustes.km * 2)} km`, () => cambiarKm(ajustes.km * 2)) : null));
+  if (!cerca.length) return caja.replaceChildren(tarjetaVacia(`No hay ${CARBURANTES[c].toLowerCase()} a menos de ${KM_MAX} km`, 'Prueba con otro carburante u otra zona.', botonMapa()));
+  return porPrecio ? pintarPorPrecio(cerca) : pintarOpciones();
+}
+
+function pintarOpciones() {
+  const c = ajustes.carburante;
+  if (!opciones.length) {
+    return $('resultado').replaceChildren(tarjetaVacia('Todas están cerradas ahora', 'Puedes verlas igualmente en la lista por precio.',
+      boton('Ver lista por precio', () => { ajustes.abiertas = false; cambiarModo('precio'); })));
   }
+  const i = opciones.findIndex(x => x.e.id === idOpcion);
+  const { e, km, st } = opciones[i];
+  const dif = Math.round((opciones[0].e[c] - e[c]) * 1000) / 10;
+  $('resultado').replaceChildren(el('article', { className: 'mejor' },
+    el('h1', { textContent: marca(e.rotulo) }),
+    pintarCifra(euros(e[c])),
+    el('p', { className: 'ahorro', textContent: i ? `${String(dif).replace('.', ',')} céntimos por litro menos que la opción más cercana` : 'La opción más cercana' }),
+    el('p', {}, `A ${kms(km)} · `, el('span', { className: st.tipo, textContent: st.texto })),
+    el('p', { textContent: `${bonito(e.direccion)}, ${e.municipio}` }),
+    rutas(e)));
+  if (opciones.length < 2) return;
+  $('guia').hidden = false;
+  $('lista').append(...opciones.map(o => {
+    const b = el('button', { type: 'button', onclick: () => { elegirOpcion(o.e.id); $('cerca').scrollTo({ top: 0, behavior: quieto.matches ? 'auto' : 'smooth' }); } },
+      el('b', { textContent: `A ${kms(o.km)}` }),
+      el('span', { className: 'precio', textContent: euros(o.e[c]) }),
+      el('span', { className: 'detalle', textContent: `${marca(o.e.rotulo)} · ${o.e.municipio}` }));
+    b.setAttribute('aria-pressed', o.e.id === idOpcion);
+    return el('li', {}, b);
+  }));
+}
 
-  const { mejor, visibles, media, enRadio } = res;
-  const dif = Math.round((media - mejor.e[c]) * 1000) / 10;
-  caja.replaceChildren(el('article', { className: 'mejor' },
-    el('h1', { textContent: marca(mejor.e.rotulo) }),
-    el('div', { className: 'cifra' }, euros(mejor.e[c]), el('small', { textContent: ' €/l' })),
-    enRadio.length > 1 && dif >= 0.1 ? el('p', { className: 'ahorro', textContent: `${String(dif).replace('.', ',')} céntimos por litro menos que la media de la zona` }) : null,
-    el('p', {}, `A ${kms(mejor.km)} · `, el('span', { className: mejor.st.tipo, textContent: mejor.st.texto })),
-    el('p', { textContent: `${bonito(mejor.e.direccion)}, ${mejor.e.municipio}` }),
-    rutas(mejor.e)));
-
-  const resto = visibles.filter(x => x !== mejor);
-  $('lista').append(...resto.slice(0, mostradas).map(({ e, km, st }) => el('li', {},
+function pintarPorPrecio(cerca) {
+  const c = ajustes.carburante;
+  const enRadio = cerca.filter(x => x.km <= ajustes.listaKm);
+  const visibles = (ajustes.abiertas ? enRadio.filter(x => x.st.tipo !== 'cerrada') : enRadio).sort((a, b) => a.e[c] - b.e[c] || a.km - b.km);
+  if (!visibles.length) {
+    return $('resultado').replaceChildren(tarjetaVacia(
+      enRadio.length ? 'Todas están cerradas ahora' : `No hay ninguna a menos de ${ajustes.listaKm} km`, 'Elige una distancia mayor para ver más gasolineras.'));
+  }
+  $('resultado').replaceChildren();
+  $('lista').append(...visibles.slice(0, mostradas).map(({ e, km, st }) => el('li', {},
     el('button', { type: 'button', onclick: () => { irA('mapa'); abrirFicha(e, true); } },
       el('b', { textContent: marca(e.rotulo) }),
       el('span', { className: 'precio', textContent: euros(e[c]) }),
       el('span', { className: 'detalle' }, `${kms(km)} · ${e.municipio} · `, el('span', { className: st.tipo, textContent: st.texto }))))));
-  $('mas').hidden = resto.length <= mostradas;
+  $('mas').hidden = visibles.length <= mostradas;
 }
 
+function elegirOpcion(id) {
+  idOpcion = id;
+  pintarLista();
+}
+function cambiarModo(modo) {
+  ajustes.modo = modo;
+  mostradas = POR_PAGINA;
+  guardar();
+  pintarControles();
+  pintarLista();
+}
 // ---------- Location ----------
 function ubicar() {
   if (!navigator.geolocation) { errorUbicacion = 'Este navegador no permite conocer tu ubicación. Elige una zona en el mapa.'; return pintarLista(); }
@@ -178,6 +260,7 @@ function ubicar() {
 
 function fijarCentro(lat, lon, esUsuario) {
   centro = { lat, lon, esUsuario };
+  idOpcion = null;
   mostradas = POR_PAGINA;
   cerrarFicha();
   actualizar();
@@ -185,18 +268,6 @@ function fijarCentro(lat, lon, esUsuario) {
 }
 
 // ---------- Map ----------
-function circulo() {
-  if (!centro) return { type: 'FeatureCollection', features: [] };
-  const puntos = [];
-  const dLat = ajustes.km / 111.195;
-  const dLon = dLat / Math.cos(centro.lat * Math.PI / 180);
-  for (let i = 0; i <= 72; i++) {
-    const a = i * Math.PI / 36;
-    puntos.push([centro.lon + dLon * Math.cos(a), centro.lat + dLat * Math.sin(a)]);
-  }
-  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [puntos] } };
-}
-
 let pintado = {};       // what the map currently shows
 function puntosMapa() {
   pintado = { datos, carburante: ajustes.carburante };
@@ -224,10 +295,7 @@ function capas() {
       mapa.setLayoutProperty(l.id, 'text-field', /country|water_name/.test(l.id) ? ['coalesce', ['get', 'name:es'], local] : local);
     }
   }
-  mapa.addSource('radio', { type: 'geojson', data: circulo() });
   mapa.addSource('gasolineras', { type: 'geojson', data: puntosMapa() });
-  mapa.addLayer({ id: 'radio-fondo', type: 'fill', source: 'radio', paint: { 'fill-color': color('--marca'), 'fill-opacity': 0.08 } });
-  mapa.addLayer({ id: 'radio-borde', type: 'line', source: 'radio', paint: { 'line-color': color('--marca'), 'line-width': 2 } });
   mapa.addLayer({
     id: 'puntos', type: 'circle', source: 'gasolineras',
     layout: { 'circle-sort-key': ['-', 0, ['get', 'p']] },
@@ -239,11 +307,45 @@ function capas() {
     }
   });
   mapa.addLayer({
-    id: 'precios', type: 'symbol', source: 'gasolineras', minzoom: 11,
+    id: 'precios', type: 'symbol', source: 'gasolineras', minzoom: 11, filter: sinPines(),
     layout: { 'text-field': ['get', 't'], 'text-font': ['Noto Sans Regular'], 'text-size': 14, 'text-offset': [0, 1], 'text-anchor': 'top', 'symbol-sort-key': ['get', 'p'] },
     paint: { 'text-color': color('--texto'), 'text-halo-color': color('--caja'), 'text-halo-width': 2 }
   });
   pintarLeyenda();
+}
+
+// The best options get a yellow pin with their price, so their small label is hidden.
+const sinPines = () => ['!', ['in', ['to-string', ['get', 'id']], ['literal', idsPines.split(',')]]];
+function marcarOpciones() {
+  if (!mapa) return;
+  for (const p of pines) p.remove();
+  pines = opciones.map(({ e }) => {
+    const precio = euros(e[ajustes.carburante]);
+    // Taps arrive through the map's own click; this one is only for the keyboard.
+    const pin = el('button', { type: 'button', className: `marca-mejor${e.id === idOpcion ? ' activa' : ''}`, textContent: precio, onclick: ev => { if (!ev.detail) { ev.stopPropagation(); tocarPin(e.id); } } });
+    pin.dataset.id = e.id;
+    const m = new maplibregl.Marker({ element: pin, anchor: 'bottom' }).setLngLat([e.lon, e.lat]).addTo(mapa);
+    pin.setAttribute('aria-label', `Opción: ${marca(e.rotulo)}, ${precio} euros por litro`);
+    return m;
+  });
+  const ids = opciones.map(x => x.e.id).join(',');
+  if (ids === idsPines) return;
+  idsPines = ids;
+  if (mapa.getLayer('precios')) mapa.setFilter('precios', sinPines());
+}
+function tocarPin(id) {
+  const x = opciones.find(o => String(o.e.id) === String(id));
+  if (!x) return;
+  elegirOpcion(x.e.id);
+  tocar(x.e);
+}
+function tocar(e) {
+  abrirFicha(e);
+  // If the card covers the station just tapped, slide the map up.
+  const p = mapa.project([e.lon, e.lat]);
+  const f = $('ficha');
+  const tapado = p.y - (f.offsetTop - 45);
+  if (tapado > 0 && p.x < f.offsetLeft + f.offsetWidth) mapa.panBy([0, tapado], { duration: 250 });
 }
 
 function pintarLeyenda() {
@@ -270,6 +372,8 @@ function crearMapa() {
   mapa.on('style.load', capas);
   mapa.on('click', ev => {
     if (!mapa.getLayer('puntos')) return;
+    const pin = ev.originalEvent.target.closest?.('.marca-mejor');
+    if (pin) return tocarPin(pin.dataset.id);
     // A generous square around the finger; the nearest station wins.
     const { x, y } = ev.point;
     const cerca = mapa.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: ['puntos', 'precios'] });
@@ -280,13 +384,7 @@ function crearMapa() {
       if (d < min) { min = d; mejor = f; }
     }
     if (!mejor) return cerrarFicha();
-    const e = datos.estaciones.find(s => s.id === mejor.properties.id);
-    abrirFicha(e);
-    // If the card covers the station just tapped, slide the map up.
-    const p = mapa.project([e.lon, e.lat]);
-    const f = $('ficha');
-    const tapado = p.y - (f.offsetTop - 45);
-    if (tapado > 0 && p.x < f.offsetLeft + f.offsetWidth) mapa.panBy([0, tapado], { duration: 250 });
+    tocar(datos.estaciones.find(s => s.id === mejor.properties.id));
   });
   mapa.on('mousemove', ev => {
     if (mapa.getLayer('puntos')) mapa.getCanvas().style.cursor = mapa.queryRenderedFeatures(ev.point, { layers: ['puntos'] }).length ? 'pointer' : '';
@@ -301,7 +399,6 @@ function pintarMapa() {
     puntoYo.setLngLat([centro.lon, centro.lat]).addTo(mapa);
   }
   if (!mapa.getSource('gasolineras')) return;
-  mapa.getSource('radio').setData(circulo());
   // Rebuilding 11,000 points is slow, so only do it when prices or fuel change.
   if (pintado.datos === datos && pintado.carburante === ajustes.carburante) return;
   mapa.getSource('gasolineras').setData(puntosMapa());
@@ -311,11 +408,10 @@ function pintarMapa() {
 
 function encuadrar() {
   if (!mapa || !centro) return;
-  const c = circulo().geometry.coordinates[0];
-  const xs = c.map(p => p[0]), ys = c.map(p => p[1]);
-  mapa.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 24, duration: 0 });
+  const xs = [centro.lon, ...opciones.map(o => o.e.lon)], ys = [centro.lat, ...opciones.map(o => o.e.lat)];
+  mapa.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
+    { padding: { top: 140, bottom: 80, left: 44, right: 60 }, maxZoom: 14, duration: 0 });
 }
-
 function abrirFicha(e, mover) {
   if (!e) return;
   elegida = e;
@@ -352,7 +448,8 @@ function irA(vista) {
 }
 function pintarControles() {
   for (const b of document.querySelectorAll('[data-carburante]')) b.setAttribute('aria-pressed', b.dataset.carburante === ajustes.carburante);
-  $('radio').value = $('km').value = ajustes.km;
+  for (const b of document.querySelectorAll('[data-modo]')) b.setAttribute('aria-pressed', b.dataset.modo === ajustes.modo);
+  $('km').value = ajustes.listaKm;
   $('abiertas').checked = ajustes.abiertas;
 }
 function actualizar() {
@@ -361,24 +458,16 @@ function actualizar() {
   pintarMapa();
   if (elegida) abrirFicha(elegida);
 }
-function cambiarKm(v) {
-  ajustes.km = limitarKm(v);
-  mostradas = POR_PAGINA;
-  guardar();
-  pintarControles();
-  pintarLista();
-  mapa?.getSource('radio')?.setData(circulo());
-  encuadrar();
-}
-
 document.querySelectorAll('[data-carburante]').forEach(b => b.addEventListener('click', () => {
   ajustes.carburante = b.dataset.carburante;
   mostradas = POR_PAGINA;
+  idOpcion = null;
   guardar();
   actualizar();
+  if (!elegida) encuadrar();
 }));
-$('radio').addEventListener('input', e => cambiarKm(e.target.value));
-$('km').addEventListener('change', e => cambiarKm(e.target.value));
+document.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => cambiarModo(b.dataset.modo)));
+$('km').addEventListener('change', e => { ajustes.listaKm = Number(e.target.value); mostradas = POR_PAGINA; guardar(); pintarLista(); });
 $('abiertas').addEventListener('change', e => { ajustes.abiertas = e.target.checked; guardar(); pintarLista(); });
 $('mas').addEventListener('click', () => { mostradas += POR_PAGINA; pintarLista(); });
 $('ubicar').addEventListener('click', ubicar);

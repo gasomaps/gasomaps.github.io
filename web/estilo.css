@@ -27,15 +27,11 @@ button { cursor: pointer; min-height: 44px; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--marca); outline-offset: 2px; }
 
 header { padding: calc(10px + env(safe-area-inset-top)) 16px 8px; border-bottom: 1px solid var(--linea); }
-.nombre { margin-bottom: 8px; font-size: 19px; line-height: 1.2; font-weight: 750; letter-spacing: -.01em; color: var(--marca); }
+.nombre { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; font-size: 19px; line-height: 1.2; font-weight: 750; letter-spacing: -.01em; color: var(--marca); }
+.nombre img { border-radius: 7px; }
 .carburantes { display: flex; gap: 6px; }
 .carburantes button { flex: 1 1 auto; padding: 0 10px; border: 1px solid var(--linea); border-radius: 8px; background: var(--caja); font-weight: 600; font-size: 15px; white-space: nowrap; }
 .carburantes button[aria-pressed="true"] { background: var(--marca); border-color: var(--marca); color: var(--sobre-marca); }
-.radio { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 6px; }
-.radio input[type="range"] { flex: 1; min-width: 0; height: 32px; accent-color: var(--marca); }
-.km { white-space: nowrap; }
-.km input { width: 62px; height: 40px; text-align: right; padding: 0 6px; border: 1px solid var(--linea); border-radius: 8px; background: var(--caja); font-variant-numeric: tabular-nums; }
-
 main { flex: 1; min-height: 0; display: grid; }
 main > section { grid-area: 1 / 1; min-width: 0; min-height: 0; }
 #cerca { overflow-y: auto; padding: 14px 16px 24px; background: var(--fondo); z-index: 1; }
@@ -47,6 +43,10 @@ body[data-vista="cerca"] #zona-mapa { visibility: hidden; }
 .mejor h1 { margin: 0; font-size: 22px; line-height: 1.2; color: #fff; text-wrap: balance; }
 .mejor .cifra { margin: 6px 0 2px; font-size: clamp(56px, 19vw, 84px); line-height: 1; font-weight: 700; letter-spacing: -.03em; color: var(--cifra); font-variant-numeric: tabular-nums; }
 .mejor .cifra small { font-size: 20px; letter-spacing: 0; font-weight: 500; }
+.rueda { position: relative; display: inline-block; height: 1em; overflow: hidden; vertical-align: bottom; }
+.rueda .fija { visibility: hidden; }
+.rueda .tira { position: absolute; top: 0; left: 0; }
+.rueda .tira span { display: block; height: 1em; }
 .mejor p { margin: 4px 0; overflow-wrap: anywhere; }
 .mejor .ahorro { color: #fff; font-weight: 600; }
 .mejor .rutas button, .mejor .rutas a { border-color: rgb(255 255 255 / .45); color: #fff; }
@@ -60,14 +60,23 @@ body[data-vista="cerca"] #zona-mapa { visibility: hidden; }
 .rutas a, .rutas button { flex: 1 1 auto; display: grid; place-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--linea); border-radius: 10px; background: transparent; color: inherit; font-weight: 600; text-decoration: none; white-space: nowrap; }
 
 #fecha { margin: 10px 0 0; color: var(--suave); font-size: 14px; }
-.opcion { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 8px; }
-.opcion input { width: 20px; height: 20px; accent-color: var(--marca); }
+.modos { display: flex; margin-bottom: 12px; padding: 3px; border: 1px solid var(--linea); border-radius: 10px; background: var(--caja); }
+.modos button { flex: 1; border: 0; border-radius: 7px; background: none; font-weight: 600; color: var(--suave); }
+.modos button[aria-pressed="true"] { background: var(--marca); color: var(--sobre-marca); }
+.filtros { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; min-height: 44px; }
+.filtros label { display: flex; align-items: center; gap: 9px; min-height: 44px; }
+.filtros select { height: 40px; padding: 0 8px; border: 1px solid var(--linea); border-radius: 8px; background: var(--caja); color: inherit; font: inherit; }
+.filtros input { width: 20px; height: 20px; accent-color: var(--marca); }
+#guia { margin: 14px 0 8px; font-weight: 600; }
 #lista { list-style: none; margin: 0; padding: 0; }
 #lista li { border-top: 1px solid var(--linea); }
 #lista button { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 0 14px; padding: 12px 0; border: 0; background: none; text-align: left; }
 #lista b { font-size: 17px; }
 #lista .precio { grid-row: span 2; align-self: center; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
 #lista .detalle { color: var(--suave); font-size: 15px; overflow-wrap: anywhere; }
+#lista.opciones li { margin-bottom: 8px; border: 0; }
+#lista.opciones button { padding: 10px 14px; border: 2px solid var(--linea); border-radius: 12px; background: var(--caja); }
+#lista.opciones button[aria-pressed="true"] { border-color: var(--marca); }
 .abierta { color: var(--abierta); } .cerrada { color: var(--cerrada); } .duda { color: var(--duda); }
 .mejor .abierta { color: #8fe3bb; } .mejor .duda { color: #ffd84a; } .mejor .cerrada { color: #ffb4a3; }
 footer { margin-top: 20px; color: var(--suave); font-size: 14px; }
@@ -89,6 +98,12 @@ footer p { margin: 0 0 8px; }
 #ficha dd { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
 #ficha .elegido { font-weight: 700; color: var(--marca); }
 .punto-yo { width: 20px; height: 20px; border: 3px solid #fff; border-radius: 50%; background: #1f6feb; box-shadow: 0 0 0 1px #1f6feb; }
+.marca-mejor {
+  width: 58px; height: 68px; min-height: 0; padding: 0 0 13px; border: 0; color: #0b3f3d;
+  font-size: 14.5px; line-height: 1; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 84'%3E%3Cpath fill='%23ffd84a' stroke='%230b3f3d' stroke-width='3' stroke-linejoin='round' d='M36 82C36 82 3 54 3 35A33 33 0 0 1 69 35C69 54 36 82 36 82Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.marca-mejor.activa { z-index: 2; width: 72px; height: 84px; padding-bottom: 16px; font-size: 18px; }
 
 @media (prefers-color-scheme: dark) {
   .maplibregl-ctrl-group { background: var(--caja); }
@@ -106,7 +121,6 @@ nav button[aria-current="true"] { color: var(--marca); border-top-color: var(--m
   header { display: flex; align-items: center; gap: 28px; }
   .nombre { margin: 0; }
   .carburantes button { padding: 0 16px; }
-  .radio { flex: 1; max-width: 420px; margin: 0; }
   main { grid-template-columns: 420px 1fr; }
   #zona-mapa { grid-area: 1 / 2; }
   body[data-vista] #cerca, body[data-vista] #zona-mapa { visibility: visible; }
