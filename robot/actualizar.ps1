@@ -21,6 +21,12 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $kRotulo = 'R' + [char]0xF3 + 'tulo'
 $kDireccion = 'Direcci' + [char]0xF3 + 'n'
 
+# Stations the Ministry places in the wrong spot: id = wrong lat, wrong lon, right lat, right lon.
+# Applied only while the Ministry keeps the wrong point, so its own fix wins.
+$Correcciones = @{
+  195 = 43.340389, -2.99475, 43.33919, -3.00847      # Moeve, Getxo: shown next to Eroski in Leioa. Right point: OpenStreetMap
+}
+
 function ConvertTo-Numero($texto) {
   $n = 0.0
   $limpio = ([string]$texto).Trim().Replace(',', '.')
@@ -52,6 +58,8 @@ function Convert-Datos([string]$texto) {
     if ($e.'Tipo Venta' -ne 'P') { continue }          # P = open to the general public
     $lat = ConvertTo-Numero $e.Latitud
     $lon = ConvertTo-Numero $e.'Longitud (WGS84)'
+    $c = $Correcciones[[int]$e.IDEESS]
+    if ($c -and [Math]::Abs($lat - $c[0]) -lt 0.001 -and [Math]::Abs($lon - $c[1]) -lt 0.001) { $lat = $c[2]; $lon = $c[3] }
     if ($lat -lt 27 -or $lat -gt 44.5 -or $lon -lt -18.5 -or $lon -gt 4.6) { continue }
     $precios = foreach ($c in 'Precio Gasolina 95 E5', 'Precio Gasolina 98 E5', 'Precio Gasoleo A', 'Precio Gasoleo Premium') {
       $p = ConvertTo-Numero $e.$c
