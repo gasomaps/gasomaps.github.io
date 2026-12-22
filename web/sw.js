@@ -1,6 +1,6 @@
 // Lets the app open without a connection. The network always goes first, so nothing gets stuck on an old version.
 const COPIA = 'gasomaps-1';
-const BASE = ['./', 'estilo.css', 'app.js', 'horario.js', 'buscador.js', 'manifest.json', 'icono.svg', 'iconos/icono-192.png',
+const BASE = ['./', 'estilo.css', 'app.js', 'horario.js', 'buscador.js', 'pueblos.json', 'manifest.json', 'icono.svg', 'iconos/icono-192.png',
   'lib/maplibre-gl.css', 'lib/maplibre-gl.mjs', 'lib/maplibre-gl-worker.mjs', 'datos/precios.json'];
 const ESPERA = 5000;      // with a very poor signal, use the saved copy after this time
 

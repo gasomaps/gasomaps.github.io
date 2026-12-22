@@ -11,6 +11,7 @@ const OTROS_NOMBRES = {
   zeanuri: 'ceanuri', orozko: 'orozco', otxandio: 'ochandiano', karrantza: 'carranza',
   girona: 'gerona', lleida: 'lerida', figueres: 'figueras', terrassa: 'tarrasa', eivissa: 'ibiza', palma: 'mallorca',
   ourense: 'orense', sanxenxo: 'sangenjo', vilagarcía: 'villagarcia', maó: 'mahon', 'sant cugat': 'san cugat',
+  sukarrieta: 'pedernales', mundaka: 'mundaca',
   moeve: 'cepsa', plenergy: 'plenoil'
 };
 // Shopping centres and similar, by station address.
@@ -65,25 +66,58 @@ function corregir(indice, p) {
 }
 
 // Returns { resultados, falta }: `falta` is the typed word that had to be ignored to find something.
-export function buscarTexto(indice, texto, km) {
+// If that word is a town, otroSitio(word) gives the distance function from there.
+export function buscarTexto(indice, texto, km, otroSitio = () => null) {
   const escritas = texto.trim().split(/[\s,]+/).filter(t => clave(t) && !VACIAS.has(clave(t)));
   const ps = escritas.map(t => palabras(t)).filter(l => l.length);
   if (!ps.length) return { resultados: [], falta: '' };
   const grupos = ps.map(l => l.map(p => corregir(indice, p)));
   let res = filtrar(indice, grupos.flat());
-  let falta = '';
+  let falta = '', sitio = null;
   if (!res.length && grupos.length > 1) {
     // Keep the brand if there is one: "Eroski Pedernales" -> the nearest Eroski.
     const esMarca = grupos.map(g => indice.some(x => g.every(p => empieza(x.marca, p))));
     const orden = grupos.map((_, i) => i).sort((a, b) => esMarca[a] - esMarca[b] || b - a);
     for (const i of orden) {
       res = filtrar(indice, grupos.filter((_, n) => n !== i).flat());
-      if (res.length) { falta = escritas[i]; break; }
+      if (res.length) { falta = escritas[i]; sitio = otroSitio(falta); break; }
     }
   }
   return {
-    resultados: res.map(x => ({ ...x, km: km(x.e) }))
+    resultados: res.map(x => ({ ...x, km: (sitio?.km || km)(x.e) }))
       .sort((a, b) => Math.sign(a.calle) - Math.sign(b.calle) || a.km - b.km || a.e.municipio.localeCompare(b.e.municipio, 'es')),
-    falta
+    falta, sitio
   };
+}
+
+// ---------- Towns, for people who prefer not to share their location ----------
+const PROVINCIAS = 'Álava,Albacete,Alicante,Almería,Ávila,Badajoz,Baleares,Barcelona,Burgos,Cáceres,Cádiz,Castellón,Ciudad Real,Córdoba,A Coruña,Cuenca,Girona,Granada,Guadalajara,Gipuzkoa,Huelva,Huesca,Jaén,León,Lleida,La Rioja,Lugo,Madrid,Málaga,Murcia,Navarra,Ourense,Asturias,Palencia,Las Palmas,Pontevedra,Salamanca,Santa Cruz de Tenerife,Cantabria,Segovia,Sevilla,Soria,Tarragona,Teruel,Toledo,Valencia,Valladolid,Bizkaia,Zamora,Zaragoza,Ceuta,Melilla'.split(',');
+// "Rozas de Madrid (Las)" -> "Las Rozas de Madrid"
+const enOrden = t => t.replace(/^(.+?) \((.{1,4})\)$/, (_, n, a) => (a.endsWith("'") ? a + n : `${a} ${n}`));
+
+// `lista` is pueblos.json: [name, municipality if different, province, lat, lon, other names, importance].
+// Towns with stations that are missing there get the middle of their stations.
+export function crearPueblos(lista, estaciones) {
+  const hacer = (nombre, dentro, prov, lat, lon, otros, peso) => {
+    const nombres = [nombre, ...(otros ? otros.split(';') : [])].map(palabras);
+    if (!dentro) for (const [n, extra] of alias) if (n.every(p => nombres[0].includes(p))) nombres.push(...extra.map(p => [p]));
+    return { nombre, dentro, provincia: PROVINCIAS[prov - 1] || '', lat, lon, peso, nombres, ks: nombres.map(l => l.join('')) };
+  };
+  const res = lista.map(f => hacer(...f));
+  const claveLugar = (prov, n) => `${prov}|${palabras(enOrden(n)).sort().join('')}`;
+  const hay = new Set(lista.filter(f => !f[1]).flatMap(f => [f[0], ...f[0].split(/[/-]/), ...f[5].split(';')].map(n => claveLugar(f[2], n))));
+  const faltan = new Map();
+  for (const e of estaciones) {
+    if (e.dudosa || [e.municipio, ...e.municipio.split(/[/-]/)].some(n => hay.has(claveLugar(+e.provincia, n)))) continue;
+    const k = `${e.provincia}|${e.municipio}`;
+    faltan.set(k, [...(faltan.get(k) || []), e]);
+  }
+  const medio = l => l.sort((a, b) => a - b)[l.length >> 1];
+  for (const es of faltan.values()) res.push(hacer(enOrden(es[0].municipio), '', +es[0].provincia, medio(es.map(e => e.lat)), medio(es.map(e => e.lon)), '', 2));
+  return res;
+}
+// A town typed in full, such as "Pedernales". Null if there is none.
+export function puebloExacto(pueblos, texto) {
+  const k = palabras(texto).join('');
+  return pueblos.filter(x => x.ks.includes(k)).sort((a, b) => b.peso - a.peso)[0] || null;
 }
