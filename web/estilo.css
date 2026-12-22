@@ -26,6 +26,8 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; min-height: 44px; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--marca); outline-offset: 2px; }
 
+/* iOS 26+ blurs the top of installed apps unless a sticky, full-width, opaque box sits there. */
+body > header { position: sticky; top: 0; z-index: 5; flex: none; background-color: var(--fondo); }
 header { padding: calc(10px + env(safe-area-inset-top)) 16px 8px; border-bottom: 1px solid var(--linea); }
 .nombre { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; font-size: 19px; line-height: 1.2; font-weight: 750; letter-spacing: -.01em; color: var(--marca); }
 .nombre img { border-radius: 7px; }
