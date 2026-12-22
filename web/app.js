@@ -1,9 +1,16 @@
 import * as maplibregl from './lib/maplibre-gl.mjs';
 import { estado } from './horario.js';
+import { crearCarretera } from './carretera.js';
 import { crearIndice, buscarTexto, crearPueblos, puebloExacto } from './buscador.js';
 
 const $ = id => document.getElementById(id);
 const CARBURANTES = { g95: 'Gasolina 95', g98: 'Gasolina 98', diesel: 'Diésel', dieselplus: 'Diésel premium' };
+// Shown on the station card only when it sells them. The Ministry gives gas and hydrogen per kilo.
+const OTROS = {
+  dr: ['Diésel renovable', 'l'], gr: ['Gasolina renovable', 'l'], p95: ['Gasolina 95 premium', 'l'], e10: ['Gasolina 95 E10', 'l'], e25: ['Gasolina 95 E25', 'l'], e85: ['Gasolina 95 E85', 'l'],
+  e98: ['Gasolina 98 E10', 'l'], bd: ['Biodiésel', 'l'], bet: ['Bioetanol', 'l'], glp: ['GLP (autogás)', 'l'], gnc: ['Gas natural (GNC)', 'kg'], gnl: ['Gas natural licuado (GNL)', 'kg'],
+  bgc: ['Biogás comprimido', 'kg'], bgl: ['Biogás licuado', 'kg'], h2: ['Hidrógeno', 'kg'], gob: ['Gasóleo B (agrícola)', 'l'], adb: ['AdBlue', 'l']
+};
 const POR_PAGINA = 20;
 const KM_MAX = 50;       // farthest station ever listed
 const KM_OPCIONES = 25;  // best options stay within this, unless there is nothing
@@ -24,7 +31,11 @@ delete ajustes.km;
 const guardar = () => { try { localStorage.setItem('ajustes', JSON.stringify(ajustes)); } catch { /* private mode */ } };
 
 let datos = null;       // { fecha, descargado, estaciones: [...] }
-let centro = null;      // { lat, lon, esUsuario }
+let centro = null;      // { lat, lon, esUsuario }: where distances are measured from
+let yo = null;          // last known position of the phone
+let siguiendo = true;   // the map moves with the user until they drag it
+let carretera = null;   // driving distances; null when switched off
+let config = {};        // config.json: address of the route server and contact email
 let ubicando = false;
 let errorUbicacion = '';
 let errorDatos = false;
@@ -36,8 +47,10 @@ let opciones = [];      // best stations by distance, nearest first
 let kmMinimo = 0;       // distance to the nearest station considered
 let minimo = 0;         // cheapest price among the stations considered
 let idOpcion = null;    // the one shown big
+let aMano = false;      // the user picked it; otherwise it is always the nearest
 let pines = [];
 let idsPines = '';
+let clavePines = '';
 let aro = null;            // ring around the station whose card is open
 let indice = null;         // text index, built on the first search
 let pueblos = null;
@@ -46,6 +59,15 @@ let cortes = [0, 0];
 
 const euros = p => p.toFixed(3).replace('.', ',');
 const kms = d => `${d.toFixed(1).replace('.', ',')} km`;
+const minutos = m => { const t = Math.max(1, Math.round(m)); return t < 60 ? `${t} min` : `${Math.floor(t / 60)} h ${t % 60} min`; };
+const corto = x => (x.min === undefined ? kms(x.km) : minutos(x.min));
+const lejos = x => (x.min === undefined ? `${kms(x.km)}${carretera ? ' en línea recta' : ''}` : `${minutos(x.min)} · ${kms(x.km)}`);
+// Distance to one station: by road if known, otherwise in a straight line.
+function medir(e) {
+  const recta = distancia(centro, e);
+  const r = carretera?.ruta(e, centro);
+  return { recta, km: r ? r.km : recta, min: r ? r.min : undefined, coste: r ? r.min : recta, sinCamino: r === null };
+}
 
 // All station text goes through textContent, never as HTML.
 function el(etiqueta, props = {}, ...hijos) {
@@ -108,32 +130,54 @@ function buscar() {
   const cerca = [];
   for (const e of datos.estaciones) {
     if (!e[c] || Math.abs(e.lat - centro.lat) > KM_MAX / 110) continue;
-    const km = distancia(centro, e);
-    if (km <= KM_MAX) cerca.push({ e, km, st: estado(e.horario, e.provincia) });
+    const m = medir(e);
+    if (m.recta <= KM_MAX) cerca.push({ e, ...m, st: estado(e.horario, e.provincia) });
   }
   return cerca;
+}
+
+// Which stations to ask the route server about, chosen by straight line: the ten nearest, those with
+// few cheaper ones closer than them, and the ones the price list is showing.
+function candidatas(cerca) {
+  const c = ajustes.carburante;
+  const orden = cerca.filter(x => x.st.tipo !== 'cerrada' && x.e.dudosa !== 2).sort((a, b) => a.recta - b.recta);
+  const cercanas = orden.some(x => x.recta <= KM_OPCIONES) ? orden.filter(x => x.recta <= KM_OPCIONES) : orden;
+  const baratas = [];       // the four lowest prices seen so far
+  const buenas = cercanas.filter((x, i) => {
+    const entra = i < 10 || baratas.length < 4 || x.e[c] < baratas[3];
+    baratas.push(x.e[c]);
+    baratas.sort((a, b) => a - b).splice(4);
+    return entra;
+  }).slice(0, 45);
+  const lista = ajustes.modo !== 'precio' ? [] : cerca.filter(x => x.recta <= ajustes.listaKm && !(ajustes.abiertas && x.st.tipo === 'cerrada'))
+    .sort((a, b) => a.e[c] - b.e[c] || a.recta - b.recta).slice(0, 34);
+  return [...new Set([...(elegida ? [elegida] : []), ...buenas.map(x => x.e), ...lista.map(x => x.e)])];
 }
 
 // From the nearest outwards, keep a station only if it is clearly cheaper than the previous one.
 function mejores(cerca) {
   const mil = x => Math.round(x.e[ajustes.carburante] * 1000);
-  cerca = cerca.filter(x => x.e.dudosa !== 2);
+  cerca = cerca.filter(x => x.e.dudosa !== 2 && !x.sinCamino);
   let abiertas = cerca.filter(x => x.st.tipo === 'abierta');
   if (!abiertas.length) abiertas = cerca.filter(x => x.st.tipo !== 'cerrada');
-  if (abiertas.some(x => x.km <= KM_OPCIONES)) abiertas = abiertas.filter(x => x.km <= KM_OPCIONES);
-  abiertas.sort((a, b) => a.km - b.km || mil(a) - mil(b));
+  if (abiertas.some(x => x.recta <= KM_OPCIONES)) abiertas = abiertas.filter(x => x.recta <= KM_OPCIONES);
+  // By road, compare only stations with a known time; minutes and straight kilometres do not mix.
+  const porCarretera = abiertas.some(x => x.min !== undefined);
+  if (porCarretera) abiertas = abiertas.filter(x => x.min !== undefined);
+  const poco = porCarretera ? 2 : 1;       // 2 minutes or 1 km
+  abiertas.sort((a, b) => a.coste - b.coste || mil(a) - mil(b));
   minimo = Math.min(...abiertas.map(mil));
-  kmMinimo = abiertas[0]?.km ?? 0;
+  kmMinimo = abiertas[0]?.coste ?? 0;
   for (let salto = 30; ; salto += 10) {        // thousandths of a euro: 3 cents, more if there are too many
     const pasos = [];
     for (const x of abiertas) if (!pasos.length || mil(pasos[pasos.length - 1]) - mil(x) >= salto) pasos.push(x);
-    // Less than 1 km further for a better price: the nearer one adds nothing.
-    const buenas = pasos.filter((x, i) => !pasos[i + 1] || pasos[i + 1].km - x.km >= 1);
+    // Barely further for a better price: the nearer one adds nothing.
+    const buenas = pasos.filter((x, i) => !pasos[i + 1] || pasos[i + 1].coste - x.coste >= poco);
     if (buenas.length > 5) continue;
     // If the very cheapest is just a bit further than the last one, show it instead.
     const ultima = buenas[buenas.length - 1];
     const ganga = abiertas.find(x => mil(x) === minimo);
-    if (buenas.length > 1 && mil(ultima) > minimo && ganga.km - ultima.km <= 2) buenas[buenas.length - 1] = ganga;
+    if (buenas.length > 1 && mil(ultima) > minimo && ganga.coste - ultima.coste <= poco * 2) buenas[buenas.length - 1] = ganga;
     return buenas;
   }
 }
@@ -172,12 +216,16 @@ function pintarCifra(precio) {
 }
 
 function pintarLista() {
+  listaDesde = centro;
+  ultimaLista = Date.now();
   const cerca = buscar();
   const caja = $('resultado');
   const c = ajustes.carburante;
   const porPrecio = ajustes.modo === 'precio';
   opciones = cerca ? mejores(cerca) : [];
-  if (!opciones.some(x => x.e.id === idOpcion)) idOpcion = opciones[0]?.e.id ?? null;
+  if (!aMano || !opciones.some(x => x.e.id === idOpcion)) { aMano = false; idOpcion = opciones[0]?.e.id ?? null; }
+  if (cerca?.length) carretera?.pedir(centro, candidatas(cerca), [ajustes.carburante, ajustes.modo, ajustes.listaKm, ajustes.abiertas, elegida?.id].join());
+  pintarCarretera();
   marcarOpciones();
   $('lista').replaceChildren();
   $('lista').className = porPrecio ? 'filas' : 'filas opciones';
@@ -194,12 +242,12 @@ function pintarLista() {
   if (ubicando) return caja.replaceChildren(tarjetaVacia('Buscando dónde estás…', ''));
   if (!centro) {
     if (errorUbicacion === 'permiso') {
-      return caja.replaceChildren(tarjetaVacia('Gasomaps necesita tu ubicación', 'Sin ella no puede decirte qué gasolineras tienes cerca. Se usa solo en este dispositivo: no se guarda ni se envía.',
+      return caja.replaceChildren(tarjetaVacia('Gasomaps necesita tu ubicación', 'Sin ella no puede decirte qué gasolineras tienes cerca. No se guarda, y no se envía a nadie sin preguntarte.',
         el('p', { className: 'como', textContent: 'Para activarla:' }), el('ol', {}, ...pasosPermiso().map(t => el('li', { textContent: t }))), boton('Ya la he activado', ubicar)));
     }
     return caja.replaceChildren(errorUbicacion
       ? tarjetaVacia('No encuentro dónde estás', errorUbicacion, boton('Reintentar', ubicar))
-      : tarjetaVacia('Activa tu ubicación', 'Gasomaps la necesita para decirte qué gasolineras tienes cerca. Se usa solo en este dispositivo: no se guarda ni se envía.', boton('Activar ubicación', ubicar)));
+      : tarjetaVacia('Activa tu ubicación', 'Gasomaps la necesita para decirte qué gasolineras tienes cerca. No se guarda, y no se envía a nadie sin preguntarte.', boton('Activar ubicación', ubicar)));
   }
   if (!cerca.length) return caja.replaceChildren(tarjetaVacia(`No hay ${CARBURANTES[c].toLowerCase()} a menos de ${KM_MAX} km`, 'Prueba con otro carburante u otra zona.', botonMapa()));
   return porPrecio ? pintarPorPrecio(cerca) : pintarOpciones();
@@ -208,7 +256,7 @@ function pintarLista() {
 function etiqueta(i, corta) {
   const ultima = i === opciones.length - 1;
   const esMinimo = Math.round(opciones[i].e[ajustes.carburante] * 1000) === minimo;
-  const cercana = opciones[0].km - kmMinimo < 0.2 ? 'La más cercana' : 'La más cercana de estas';
+  const cercana = opciones[0].coste - kmMinimo < 0.2 ? 'La más cercana' : 'La más cercana de estas';
   const texto = !i ? (!ultima ? cercana : esMinimo ? 'La más barata de la zona' : cercana)
     : ultima ? (esMinimo ? 'La más barata' : 'La más barata de estas') : '';
   // Inside the list, "of these" is understood.
@@ -222,26 +270,26 @@ function pintarOpciones() {
       boton('Ver lista por precio', () => { ajustes.abiertas = false; cambiarModo('precio'); })));
   }
   const i = opciones.findIndex(x => x.e.id === idOpcion);
-  const { e, km, st } = opciones[i];
+  const { e, st } = opciones[i];
   const ultima = opciones[opciones.length - 1];
   const centimos = (a, b) => String(Math.round((a.e[c] - b.e[c]) * 1000) / 10).replace('.', ',');
-  const nota = i ? `${centimos(opciones[0], opciones[i])} céntimos por litro menos que la de ${kms(opciones[0].km)}`
-    : opciones.length > 1 ? `A ${kms(ultima.km)} hay otra ${centimos(opciones[0], ultima)} céntimos más barata` : '';
+  const nota = i ? `${centimos(opciones[0], opciones[i])} céntimos por litro menos que la de ${corto(opciones[0])}`
+    : opciones.length > 1 ? `A ${corto(ultima)} hay otra ${centimos(opciones[0], ultima)} céntimos más barata` : '';
   $('resultado').replaceChildren(el('article', { className: 'mejor' },
     etiqueta(i),
     el('h1', { textContent: marca(e.rotulo) }),
     pintarCifra(euros(e[c])),
     nota ? el('p', { className: 'ahorro', textContent: nota }) : null,
-    el('p', {}, `A ${kms(km)} · `, el('span', { className: st.tipo, textContent: st.texto })),
+    el('p', {}, `A ${lejos(opciones[i])} · `, el('span', { className: st.tipo, textContent: st.texto })),
     el('p', { textContent: `${bonito(e.direccion)}, ${e.municipio}` }),
     rutas(e)));
   if (opciones.length < 2) return;
   $('guia').hidden = false;
   $('lista').append(...opciones.map((o, n) => {
     const b = el('button', { type: 'button', onclick: () => { elegirOpcion(o.e.id); $('cerca').scrollTo({ top: 0, behavior: quieto.matches ? 'auto' : 'smooth' }); } },
-      el('b', {}, `A ${kms(o.km)}`, etiqueta(n, true)),
+      el('b', {}, `A ${corto(o)}`, etiqueta(n, true)),
       el('span', { className: 'precio', textContent: euros(o.e[c]) }),
-      el('span', { className: 'detalle', textContent: `${marca(o.e.rotulo)} · ${o.e.municipio}` }));
+      el('span', { className: 'detalle', textContent: `${o.min === undefined ? '' : `${kms(o.km)} · `}${marca(o.e.rotulo)} · ${o.e.municipio}` }));
     b.setAttribute('aria-pressed', o.e.id === idOpcion);
     return el('li', {}, b);
   }));
@@ -256,16 +304,17 @@ function pintarPorPrecio(cerca) {
       enRadio.length ? 'Todas están cerradas ahora' : `No hay ninguna a menos de ${ajustes.listaKm} km`, 'Elige una distancia mayor para ver más gasolineras.'));
   }
   $('resultado').replaceChildren();
-  $('lista').append(...visibles.slice(0, mostradas).map(({ e, km, st }) => el('li', {},
+  $('lista').append(...visibles.slice(0, mostradas).map(({ e, st, ...m }) => el('li', {},
     el('button', { type: 'button', onclick: () => { irA('mapa'); abrirFicha(e, true); } },
       el('b', { textContent: marca(e.rotulo) }),
       el('span', { className: 'precio', textContent: euros(e[c]) }),
-      el('span', { className: 'detalle' }, `${kms(km)} · ${e.municipio} · `, el('span', { className: st.tipo, textContent: st.texto }))))));
+      el('span', { className: 'detalle' }, `${lejos(m)} · ${e.municipio} · `, el('span', { className: st.tipo, textContent: st.texto }))))));
   $('mas').hidden = visibles.length <= mostradas;
 }
 
 function elegirOpcion(id) {
   idOpcion = id;
+  aMano = true;
   pintarLista();
 }
 function cambiarModo(modo) {
@@ -282,27 +331,72 @@ const pasosPermiso = () => (esApple
     : ['Pulsa el icono que hay a la izquierda de la dirección de esta página.', 'Permite la ubicación.', 'Vuelve aquí.']);
 function ubicar() {
   if (!navigator.geolocation) { errorUbicacion = 'Este navegador no permite conocer tu ubicación. Abre Gasomaps en otro navegador.'; return pintarLista(); }
+  siguiendo = true;
+  if (yo && vigia !== null) return fijarCentro(yo.lat, yo.lon, true);
   ubicando = true;
   errorUbicacion = '';
   pintarLista();
-  navigator.geolocation.getCurrentPosition(p => {
-    ubicando = false;
-    fijarCentro(p.coords.latitude, p.coords.longitude, true);
-  }, err => {
+  vigilar();
+}
+
+// The phone reports every movement while the app is on screen; nothing is stored.
+let vigia = null, ultimoAviso = 0;
+function vigilar() {
+  dejarDeVigilar();
+  vigia = navigator.geolocation.watchPosition(nuevaPosicion, err => {
+    if (yo && err.code !== 1) return;      // a tunnel, for example: keep the last position
+    dejarDeVigilar();
+    if (centro) return;
     ubicando = false;
     errorUbicacion = err.code === 1 ? 'permiso' : 'Comprueba que la ubicación del móvil está encendida e inténtalo de nuevo. En interiores puede tardar un poco.';
     irA('cerca');
     pintarLista();
-  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
+}
+function dejarDeVigilar() {
+  if (vigia !== null) navigator.geolocation.clearWatch(vigia);
+  vigia = null;
+}
+function nuevaPosicion({ coords }) {
+  const n = { lat: coords.latitude, lon: coords.longitude };
+  // A vague fix (from phone masts) that agrees with the last good one would only make the dot jump.
+  if (yo && coords.accuracy > 500 && distancia(yo, n) < coords.accuracy / 1000) return;
+  yo = n;
+  if (ubicando || !centro) { ubicando = false; return fijarCentro(n.lat, n.lon, true); }
+  moverPunto();
+  if (!centro.esUsuario) return;           // looking at another area on purpose
+  centro = { ...n, esUsuario: true };
+  if (distancia(listaDesde, centro) >= 0.05) programarLista();
+}
+
+// The list follows the user too, at most every 3 seconds and never under a finger that is tapping it.
+let listaDesde = null, ultimaLista = 0, relojLista = 0, dedo = false;
+addEventListener('pointerdown', () => { dedo = true; }, true);
+for (const f of ['pointerup', 'pointercancel']) addEventListener(f, () => { dedo = false; }, true);
+function programarLista() {
+  if (relojLista) return;
+  relojLista = setTimeout(() => {
+    relojLista = 0;
+    if (dedo) return programarLista();
+    refrescar();
+  }, Math.max(300, ultimaLista + 3000 - Date.now()));
+}
+function refrescar() {
+  if (!centro) return;
+  pintarLista();
+  pintarBusqueda();
+  if (elegida && $('ficha-km')) $('ficha-km').textContent = ` · a ${lejos(medir(elegida))}`;
 }
 
 function fijarCentro(lat, lon, esUsuario) {
   centro = { lat, lon, esUsuario };
   idOpcion = null;
+  aMano = false;
   mostradas = POR_PAGINA;
   cerrarFicha();
   actualizar();
   encuadrar();
+  pintarSeguir();
 }
 
 // Towns are only used to search near one, as in "Eroski Pedernales".
@@ -312,6 +406,41 @@ function cargarPueblos() {
   return cargando ||= fetch('pueblos.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(l => { pueblos = crearPueblos(l, datos.estaciones); }).catch(e => console.warn('Sin lista de pueblos', e)).finally(() => { cargando = null; });
 }
+
+// ---------- Driving distances ----------
+// Asking for a route means sending the position to another server, so nothing is sent until the user says yes.
+function ponerCarretera(si) {
+  ajustes.carretera = si;
+  guardar();
+  prepararCarretera();
+  refrescar();
+}
+function prepararCarretera() {
+  carretera?.parar();
+  carretera = config.rutas && config.contacto && ajustes.carretera ? crearCarretera(config.rutas, distancia, refrescar) : null;
+}
+let claveCarretera = '';
+function pintarCarretera() {
+  const hay = !!(config.rutas && config.contacto);
+  const clave = [hay, !!centro, ajustes.carretera].join();
+  if (clave === claveCarretera) return;
+  claveCarretera = clave;
+  const caja = $('carretera');
+  caja.hidden = !hay || !centro;
+  caja.className = ajustes.carretera === undefined ? 'vacio' : '';
+  caja.replaceChildren(...(ajustes.carretera === undefined
+    ? [el('h1', { textContent: '¿Calcular el tiempo en coche?' }),
+      el('p', { textContent: 'Para saber cuánto se tarda por carretera hay que enviar tu posición a un servicio de rutas de FOSSGIS, una asociación alemana de OpenStreetMap, que la guarda en su registro. Si dices que no, verás distancias en línea recta.' }),
+      boton('Sí, por carretera', () => ponerCarretera(true)), boton('No, en línea recta', () => ponerCarretera(false), 'secundario')]
+    : [el('label', {}, el('input', { type: 'checkbox', checked: ajustes.carretera, onchange: ev => ponerCarretera(ev.target.checked) }), ' Calcular el tiempo en coche')]));
+  const activa = hay && ajustes.carretera;
+  $('nota-distancias').textContent = activa ? 'Tiempos y distancias por carretera, sin contar el tráfico.' : 'Distancias en línea recta.';
+  $('nota-ubicacion').replaceChildren(...(activa
+    ? ['Tu ubicación no se guarda en Gasomaps. Para calcular rutas se envía a FOSSGIS (routing.openstreetmap.de). Datos © ', el('a', { href: 'https://www.openstreetmap.org/copyright', textContent: 'OpenStreetMap' }), ' (ODbL), ',
+      el('a', { href: 'https://www.openstreetmap.org/fixthemap', textContent: 'avisar de un error en el mapa' }), `. Contacto: ${config.contacto}`]
+    : ['Tu ubicación se usa solo en este dispositivo: no se guarda ni se envía.']));
+}
+fetch('config.json', { cache: 'no-cache' }).then(r => r.json()).then(c => { config = c; prepararCarretera(); pintarLista(); }).catch(() => {});
 
 // ---------- Map ----------
 let pintado = {};       // what the map currently shows
@@ -364,6 +493,10 @@ function capas() {
 const sinPines = () => ['!', ['in', ['to-string', ['get', 'id']], ['literal', idsPines.split(',')]]];
 function marcarOpciones() {
   if (!mapa) return;
+  // While driving this runs often: leave the pins alone unless something changed.
+  const clave = opciones.map(x => `${x.e.id}:${x.e[ajustes.carburante]}`).join() + `/${idOpcion}`;
+  if (clave === clavePines) return;
+  clavePines = clave;
   for (const p of pines) p.remove();
   pines = opciones.map(({ e }) => {
     const precio = euros(e[ajustes.carburante]);
@@ -413,6 +546,8 @@ function crearMapa() {
     return;
   }
   mapa.touchZoomRotate.disableRotation();
+  // One finger moves the map away; two are only zooming.
+  mapa.on('dragstart', ev => { if (ev.originalEvent?.touches?.length > 1) return; siguiendo = false; pintarSeguir(); });
   mapa.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   mapa.on('error', e => {
     console.warn('Mapa:', e.error?.message);
@@ -443,10 +578,7 @@ function crearMapa() {
 
 function pintarMapa() {
   if (!mapa) return;
-  if (centro?.esUsuario) {
-    puntoYo ||= new maplibregl.Marker({ element: el('div', { className: 'punto-yo', title: 'Estás aquí' }) });
-    puntoYo.setLngLat([centro.lon, centro.lat]).addTo(mapa);
-  }
+  if (yo && !puntoYo) moverPunto();
   if (!mapa.getSource('gasolineras')) return;
   // Rebuilding 11,000 points is slow, so only do it when prices or fuel change.
   if (pintado.datos === datos && pintado.carburante === ajustes.carburante) return;
@@ -455,8 +587,50 @@ function pintarMapa() {
   pintarLeyenda();
 }
 
+// The dot glides from one position to the next, and the map with it.
+let cuadro = 0, enMarcha = false, encuadradoEn = null;
+function moverPunto() {
+  if (!mapa) return;
+  const ahora = performance.now();
+  const pasado = ahora - ultimoAviso;
+  ultimoAviso = ahora;
+  cancelAnimationFrame(cuadro);
+  const nuevo = !puntoYo;
+  puntoYo ||= new maplibregl.Marker({ element: el('div', { className: 'punto-yo', title: 'Estás aquí' }) }).setLngLat([yo.lon, yo.lat]).addTo(mapa);
+  const a = puntoYo.getLngLat(), b = yo;
+  const seVe = ancho.matches || document.body.dataset.vista === 'mapa';
+  const dura = nuevo || !seVe || quieto.matches || distancia({ lat: a.lat, lon: a.lng }, b) > 2 ? 0 : Math.min(1500, Math.max(300, pasado));
+  const paso = t => {
+    const k = dura ? Math.min(1, (t - ahora) / dura) : 1;
+    puntoYo.setLngLat([a.lng + (b.lon - a.lng) * Math.max(0, k), a.lat + (b.lat - a.lat) * Math.max(0, k)]);
+    if (k < 1) cuadro = requestAnimationFrame(paso);
+  };
+  paso(ahora);
+  if (!enMarcha && encuadradoEn && distancia(encuadradoEn, b) > 0.03) enMarcha = 'empieza';
+  if (!siguiendo || !enMarcha || elegida || dedo || mapa.isZooming()) return;
+  const camara = { center: [b.lon, b.lat] };
+  if (enMarcha === 'empieza') camara.zoom = Math.max(mapa.getZoom(), 14);
+  enMarcha = true;
+  mapa.easeTo({ ...camara, duration: dura, easing: t => t, essential: true });
+}
+// After dragging the map or opening a station, the button offers the way back.
+function pintarSeguir() {
+  const parado = !!yo && (!siguiendo || !!elegida || !centro?.esUsuario);
+  $('ubicar').textContent = parado ? 'Volver a mi ubicación' : 'Mi ubicación';
+  $('ubicar').classList.toggle('volver', parado);
+}
+function volverAMi() {
+  if (!yo || vigia === null || !centro?.esUsuario) return ubicar();
+  siguiendo = true;
+  enMarcha = true;
+  cerrarFicha();
+  mapa?.easeTo({ center: [yo.lon, yo.lat], zoom: Math.max(mapa.getZoom(), 14), duration: quieto.matches ? 0 : 400 });
+}
+
 function encuadrar() {
   if (!mapa || !centro) return;
+  enMarcha = false;
+  encuadradoEn = centro.esUsuario ? { ...centro } : null;
   mapa.resize();         // the bottom bar has just appeared
   const xs = [centro.lon, ...opciones.map(o => o.e.lon)], ys = [centro.lat, ...opciones.map(o => o.e.lat)];
   mapa.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
@@ -476,17 +650,23 @@ function abrirFicha(e, mover) {
     const cl = k === ajustes.carburante ? 'elegido' : '';
     precios.append(el('dt', { className: cl, textContent: nombre }), el('dd', { className: cl, textContent: `${euros(e[k])} €/l` }));
   }
+  for (const par of (e.otros || '').split(';')) {
+    const [k, p] = par.split(':');
+    if (OTROS[k]) precios.append(el('dt', { textContent: OTROS[k][0] }), el('dd', { textContent: `${euros(+p)} €/${OTROS[k][1]}` }));
+  }
   const cerrar = el('button', { type: 'button', className: 'cerrar', textContent: '×', onclick: cerrarFicha });
   cerrar.setAttribute('aria-label', 'Cerrar');
   $('ficha').replaceChildren(
     el('header', {}, el('h2', { textContent: marca(e.rotulo) }), cerrar),
     el('p', { textContent: `${bonito(e.direccion)}, ${e.municipio}` }),
-    el('p', {}, el('span', { className: st.tipo, textContent: st.texto }), centro ? ` · a ${kms(distancia(centro, e))}` : ''),
+    el('p', {}, el('span', { className: st.tipo, textContent: st.texto }), el('span', { id: 'ficha-km', textContent: centro ? ` · a ${lejos(medir(e))}` : '' })),
     ...(e.dudosa ? [el('p', { className: 'dudosa', textContent: 'Posición sin confirmar en el mapa. Guíate por la dirección.' })] : []),
     el('p', { textContent: `Horario oficial: ${e.horario || 'sin indicar'}` }),
     precios, rutas(e));
   $('ficha').hidden = false;
   $('leyenda').hidden = true;
+  pintarSeguir();
+  if (carretera && centro && medir(e).min === undefined) programarLista();   // asks for this route
   if (mover && mapa) mapa.jumpTo({ center: [e.lon, e.lat], zoom: Math.max(mapa.getZoom(), 14), padding: { bottom: ancho.matches ? 0 : 200, top: 0, left: 0, right: 0 } });
 }
 function cerrarFicha() {
@@ -494,6 +674,7 @@ function cerrarFicha() {
   aro?.remove();
   $('ficha').hidden = true;
   $('leyenda').hidden = false;
+  pintarSeguir();
   mapa?.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
 }
 
@@ -524,7 +705,7 @@ function pintarBusqueda() {
     return el('li', {}, el('button', { type: 'button', onclick: () => { $('texto').blur(); irA('mapa'); abrirFicha(e, true); } },
       el('b', { textContent: marca(e.rotulo) }),
       el('span', { className: 'precio', textContent: c ? (e[c] ? euros(e[c]) : '–') : '' }),
-      el('span', { className: 'detalle' }, `${sitio ? `a ${kms(km)} de ${sitio.nombre} · ` : centro ? `${kms(km)} · ` : ''}${e.municipio} · ${bonito(e.direccion)} · `, el('span', { className: st.tipo, textContent: st.texto }))));
+      el('span', { className: 'detalle' }, `${sitio ? `a ${kms(km)} de ${sitio.nombre} · ` : centro ? `${lejos(medir(e))} · ` : ''}${e.municipio} · ${bonito(e.direccion)} · `, el('span', { className: st.tipo, textContent: st.texto }))));
   }));
   $('mas-encontradas').hidden = resultados.length <= verBusqueda;
 }
@@ -587,11 +768,12 @@ $('buscador').addEventListener('keydown', e => { if (e.key === 'Escape') { abrir
 $('texto').addEventListener('input', () => { verBusqueda = 3; pintarBusqueda(); });
 $('form-buscar').addEventListener('submit', e => { e.preventDefault(); $('texto').blur(); });
 $('mas-encontradas').addEventListener('click', () => { verBusqueda += POR_PAGINA; pintarBusqueda(); });
-$('ubicar').addEventListener('click', ubicar);
+$('ubicar').addEventListener('click', () => (siguiendo && !elegida ? ubicar() : volverAMi()));
 $('aqui').addEventListener('click', () => {
   if (!mapa) return;
   const c = mapa.getCenter();
   errorUbicacion = '';
+  siguiendo = false;
   fijarCentro(c.lat, c.lng, false);
   irA('cerca');
 });
@@ -599,10 +781,14 @@ document.querySelectorAll('nav button').forEach(b => b.addEventListener('click',
 // Coming back to the app later: refresh prices and opening status.
 let ultimaCarga = Date.now();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) { if (yo) dejarDeVigilar(); return; }   // no tracking in the background
+  if (yo) vigilar();
   if (Date.now() - ultimaCarga > 30 * 60000) { ultimaCarga = Date.now(); cargarDatos(); } else pintarLista();
   if (!centro && errorUbicacion && !ubicando) ubicar();   // back from changing the permission
 });
+
+// In a car the app can stay open for hours.
+setInterval(() => { if (!document.hidden && Date.now() - ultimaCarga > 30 * 60000) { ultimaCarga = Date.now(); cargarDatos(); } }, 60000);
 
 // Back online: fetch new prices, and the map if it could not be shown.
 window.addEventListener('online', () => {

@@ -1,6 +1,6 @@
 // Lets the app open without a connection. The network always goes first, so nothing gets stuck on an old version.
 const COPIA = 'gasomaps-1';
-const BASE = ['./', 'estilo.css', 'app.js', 'horario.js', 'buscador.js', 'pueblos.json', 'manifest.json', 'icono.svg', 'iconos/icono-192.png',
+const BASE = ['./', 'estilo.css', 'app.js', 'horario.js', 'buscador.js', 'carretera.js', 'config.json', 'pueblos.json', 'manifest.json', 'icono.svg', 'iconos/icono-192.png',
   'lib/maplibre-gl.css', 'lib/maplibre-gl.mjs', 'lib/maplibre-gl-worker.mjs', 'datos/precios.json'];
 const ESPERA = 5000;      // with a very poor signal, use the saved copy after this time
 
@@ -19,7 +19,8 @@ self.addEventListener('fetch', ev => {
   // Only the app's own files. Map tiles are left to the browser.
   if (ev.request.method !== 'GET' || url.origin !== location.origin) return;
   const clave = ev.request.mode === 'navigate' ? new URL('./', location).href : url.origin + url.pathname;
-  const red = fetch(ev.request).then(async r => {
+  // Always check for a newer version; otherwise GitHub lets the phone keep the old one for ten minutes.
+  const red = (url.pathname.includes('/lib/') ? fetch(ev.request) : fetch(ev.request, { cache: 'no-cache' })).then(async r => {
     if (r.ok) {
       const copia = r.clone();
       const c = await caches.open(COPIA);
