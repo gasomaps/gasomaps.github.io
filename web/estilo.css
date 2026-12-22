@@ -59,6 +59,9 @@ body[data-vista="cerca"] #zona-mapa { visibility: hidden; }
 .mejor .rutas a:first-child { background: var(--cifra); border-color: var(--cifra); color: #14211f; }
 .vacio { padding: 20px 18px; border: 1px solid var(--linea); border-radius: 14px; background: var(--caja); }
 .vacio h1 { margin: 0 0 6px; font-size: 22px; line-height: 1.25; }
+#resultado .vacio ol { margin: 0 0 16px; padding-left: 22px; }
+.vacio li { margin: 6px 0; }
+.vacio .como { margin-bottom: 6px; color: var(--texto); font-weight: 600; }
 .vacio p { margin: 0 0 14px; color: var(--suave); }
 .principal { width: 100%; padding: 0 16px; border: 0; border-radius: 10px; background: var(--marca); color: var(--sobre-marca); font-weight: 650; }
 .secundario { width: 100%; padding: 0 16px; margin-top: 8px; border: 1px solid var(--linea); border-radius: 10px; background: transparent; font-weight: 600; }
@@ -102,6 +105,7 @@ footer p { margin: 0 0 8px; }
 #form-buscar { display: flex; gap: 8px; }
 #texto { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 2px solid var(--marca); border-radius: 12px; background: var(--caja); font-size: 17px; -webkit-appearance: none; appearance: none; }
 #cerrar-buscador { padding: 0 6px; border: 0; background: none; color: var(--marca); font-weight: 600; }
+.dudosa { color: var(--duda); font-weight: 600; }
 #nota-busqueda { margin: 12px 0; color: var(--suave); }
 .aro { width: 34px; height: 34px; border: 4px solid var(--marca); border-radius: 50%; pointer-events: none; }
 #zona-mapa { position: relative; }
@@ -119,7 +123,11 @@ footer p { margin: 0 0 8px; }
 #ficha dl { display: grid; grid-template-columns: 1fr auto; margin: 10px 0 0; }
 #ficha dt, #ficha dd { margin: 0; padding: 5px 0; border-top: 1px solid var(--linea); }
 #ficha dd { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
-#ficha .elegido { font-weight: 700; color: var(--marca); }
+/* The chosen fuel, in the yellow of the logo. It needs the dark band to be readable in light mode. */
+#ficha .elegido { padding: 9px 10px; border: 0; background: var(--panel); color: #fff; font-weight: 700; }
+#ficha dt.elegido { border-radius: 8px 0 0 8px; }
+#ficha dd.elegido { border-radius: 0 8px 8px 0; color: var(--cifra); font-size: 19px; }
+#ficha .elegido + :not(.elegido), #ficha .elegido + .elegido + dt, #ficha .elegido + .elegido + dt + dd { border-top: 0; }
 .punto-yo { width: 20px; height: 20px; border: 3px solid #fff; border-radius: 50%; background: #1f6feb; box-shadow: 0 0 0 1px #1f6feb; }
 .marca-mejor {
   width: 58px; height: 68px; min-height: 0; padding: 0 0 13px; border: 0; color: #0b3f3d;
@@ -149,3 +157,7 @@ nav button[aria-current="true"] { color: var(--marca); border-top-color: var(--m
   nav { display: none; }
   .mejor .cifra { font-size: 76px; }
 }
+
+/* Without a location only the card asking for it is shown. */
+body.sin-sitio #lupa, body.sin-sitio nav { display: none; }
+body.sin-sitio #zona-mapa { visibility: hidden; }

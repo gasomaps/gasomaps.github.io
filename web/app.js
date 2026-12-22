@@ -1,6 +1,6 @@
 import * as maplibregl from './lib/maplibre-gl.mjs';
 import { estado } from './horario.js';
-import { crearIndice, buscarTexto } from './buscador.js';
+import { crearIndice, buscarTexto, crearPueblos, puebloExacto } from './buscador.js';
 
 const $ = id => document.getElementById(id);
 const CARBURANTES = { g95: 'Gasolina 95', g98: 'Gasolina 98', diesel: 'Diésel', dieselplus: 'Diésel premium' };
@@ -12,6 +12,7 @@ const oscuro = matchMedia('(prefers-color-scheme: dark)');
 const esOscuro = () => document.documentElement.dataset.tema === 'oscuro';
 const ancho = matchMedia('(min-width: 900px)');
 const esAndroid = /Android/i.test(navigator.userAgent);
+const esApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 // Only preferences are remembered. The location lives in `centro` and disappears on closing.
 const ajustes = { carburante: '', modo: 'opciones', listaKm: 10, abiertas: true };
@@ -39,6 +40,7 @@ let pines = [];
 let idsPines = '';
 let aro = null;            // ring around the station whose card is open
 let indice = null;         // text index, built on the first search
+let pueblos = null;
 let verBusqueda = 3;
 let cortes = [0, 0];
 
@@ -73,12 +75,12 @@ function distancia(a, b) {
 async function cargarDatos() {
   errorDatos = false;
   const primera = !datos;
-  indice = null;
   try {
     const r = await fetch('datos/precios.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const j = await r.json();
     const campos = j.campos.split(',');
+    indice = null;
     datos = { ...j, estaciones: j.estaciones.map(f => Object.fromEntries(campos.map((c, i) => [c, f[i]]))) };
   } catch (e) {
     console.error('No se pudieron cargar los precios', e);
@@ -115,6 +117,7 @@ function buscar() {
 // From the nearest outwards, keep a station only if it is clearly cheaper than the previous one.
 function mejores(cerca) {
   const mil = x => Math.round(x.e[ajustes.carburante] * 1000);
+  cerca = cerca.filter(x => x.e.dudosa !== 2);
   let abiertas = cerca.filter(x => x.st.tipo === 'abierta');
   if (!abiertas.length) abiertas = cerca.filter(x => x.st.tipo !== 'cerrada');
   if (abiertas.some(x => x.km <= KM_OPCIONES)) abiertas = abiertas.filter(x => x.km <= KM_OPCIONES);
@@ -135,7 +138,8 @@ function mejores(cerca) {
   }
 }
 function rutas(e) {
-  const d = `${e.lat},${e.lon}`;
+  // When the official position looks wrong, let the maps app find the address instead.
+  const d = e.dudosa ? encodeURIComponent(`gasolinera ${marca(e.rotulo)}, ${bonito(e.direccion)}, ${e.municipio}`) : `${e.lat},${e.lon}`;
   const enlace = (href, texto) => el('a', { href, target: '_blank', rel: 'noopener', textContent: texto });
   const google = enlace(`https://www.google.com/maps/dir/?api=1&destination=${d}&travelmode=driving`, esAndroid ? 'Cómo llegar' : 'Google Maps');
   const apple = esAndroid ? null : enlace(`https://maps.apple.com/?daddr=${d}&dirflg=d`, 'Apple Maps');
@@ -183,6 +187,7 @@ function pintarLista() {
   $('mas').hidden = true;
   $('guia').hidden = true;
   document.querySelector('.modos').hidden = !cerca;
+  document.body.classList.toggle('sin-sitio', !centro);   // nothing else can be used without a location
   $('filtros').hidden = !cerca || !porPrecio;
 
   if (errorDatos) return caja.replaceChildren(tarjetaVacia('No se han podido cargar los precios', 'Comprueba tu conexión e inténtalo otra vez.', boton('Reintentar', cargarDatos)));
@@ -191,9 +196,13 @@ function pintarLista() {
     el('div', { className: 'elegir' }, ...Object.entries(CARBURANTES).map(([k, nombre]) => boton(nombre, () => elegirCarburante(k))))));
   if (ubicando) return caja.replaceChildren(tarjetaVacia('Buscando dónde estás…', ''));
   if (!centro) {
+    if (errorUbicacion === 'permiso') {
+      return caja.replaceChildren(tarjetaVacia('Gasomaps necesita tu ubicación', 'Sin ella no puede decirte qué gasolineras tienes cerca. Se usa solo en este dispositivo: no se guarda ni se envía.',
+        el('p', { className: 'como', textContent: 'Para activarla:' }), el('ol', {}, ...pasosPermiso().map(t => el('li', { textContent: t }))), boton('Ya la he activado', ubicar)));
+    }
     return caja.replaceChildren(errorUbicacion
-      ? tarjetaVacia('No sé dónde estás', errorUbicacion, boton('Reintentar', ubicar), botonMapa())
-      : tarjetaVacia('Las mejores cerca de ti', 'Tu ubicación se usa solo en este dispositivo.', boton('Usar mi ubicación', ubicar), botonMapa()));
+      ? tarjetaVacia('No encuentro dónde estás', errorUbicacion, boton('Reintentar', ubicar))
+      : tarjetaVacia('Activa tu ubicación', 'Gasomaps la necesita para decirte qué gasolineras tienes cerca. Se usa solo en este dispositivo: no se guarda ni se envía.', boton('Activar ubicación', ubicar)));
   }
   if (!cerca.length) return caja.replaceChildren(tarjetaVacia(`No hay ${CARBURANTES[c].toLowerCase()} a menos de ${KM_MAX} km`, 'Prueba con otro carburante u otra zona.', botonMapa()));
   return porPrecio ? pintarPorPrecio(cerca) : pintarOpciones();
@@ -270,8 +279,12 @@ function cambiarModo(modo) {
   pintarLista();
 }
 // ---------- Location ----------
+const pasosPermiso = () => (esApple
+  ? ['Abre Ajustes en el iPhone y entra en Privacidad y seguridad, Localización.', 'Comprueba que Localización está activada.', 'Entra en «Sitios web de Safari» y marca «Al usar la app».', 'Vuelve a Gasomaps. Si no cambia nada, ciérrala del todo y ábrela otra vez.']
+  : esAndroid ? ['Comprueba que la ubicación del móvil está encendida.', 'En Chrome, toca el icono que hay a la izquierda de la dirección y entra en Permisos.', 'Activa Ubicación y vuelve aquí.']
+    : ['Pulsa el icono que hay a la izquierda de la dirección de esta página.', 'Permite la ubicación.', 'Vuelve aquí.']);
 function ubicar() {
-  if (!navigator.geolocation) { errorUbicacion = 'Este navegador no permite conocer tu ubicación. Elige una zona en el mapa.'; return pintarLista(); }
+  if (!navigator.geolocation) { errorUbicacion = 'Este navegador no permite conocer tu ubicación. Abre Gasomaps en otro navegador.'; return pintarLista(); }
   ubicando = true;
   errorUbicacion = '';
   pintarLista();
@@ -280,9 +293,7 @@ function ubicar() {
     fijarCentro(p.coords.latitude, p.coords.longitude, true);
   }, err => {
     ubicando = false;
-    errorUbicacion = err.code === 1
-      ? 'El permiso de ubicación está desactivado. Actívalo en los ajustes del navegador o elige una zona en el mapa.'
-      : 'No se ha podido obtener tu ubicación. Inténtalo de nuevo o elige una zona en el mapa.';
+    errorUbicacion = err.code === 1 ? 'permiso' : 'Comprueba que la ubicación del móvil está encendida e inténtalo de nuevo. En interiores puede tardar un poco.';
     irA('cerca');
     pintarLista();
   }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
@@ -295,6 +306,14 @@ function fijarCentro(lat, lon, esUsuario) {
   cerrarFicha();
   actualizar();
   encuadrar();
+}
+
+// Towns are only used to search near one, as in "Eroski Pedernales".
+let cargando = null;
+function cargarPueblos() {
+  if (pueblos || !datos) return Promise.resolve();
+  return cargando ||= fetch('pueblos.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(l => { pueblos = crearPueblos(l, datos.estaciones); }).catch(e => console.warn('Sin lista de pueblos', e)).finally(() => { cargando = null; });
 }
 
 // ---------- Map ----------
@@ -441,6 +460,7 @@ function pintarMapa() {
 
 function encuadrar() {
   if (!mapa || !centro) return;
+  mapa.resize();         // the bottom bar has just appeared
   const xs = [centro.lon, ...opciones.map(o => o.e.lon)], ys = [centro.lat, ...opciones.map(o => o.e.lat)];
   mapa.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
     { padding: { top: 140, bottom: 80, left: 44, right: 60 }, maxZoom: 14, duration: 0 });
@@ -465,6 +485,7 @@ function abrirFicha(e, mover) {
     el('header', {}, el('h2', { textContent: marca(e.rotulo) }), cerrar),
     el('p', { textContent: `${bonito(e.direccion)}, ${e.municipio}` }),
     el('p', {}, el('span', { className: st.tipo, textContent: st.texto }), centro ? ` · a ${kms(distancia(centro, e))}` : ''),
+    ...(e.dudosa ? [el('p', { className: 'dudosa', textContent: 'Posición sin confirmar en el mapa. Guíate por la dirección.' })] : []),
     el('p', { textContent: `Horario oficial: ${e.horario || 'sin indicar'}` }),
     precios, rutas(e));
   $('ficha').hidden = false;
@@ -480,6 +501,7 @@ function cerrarFicha() {
 }
 
 // ---------- Search ----------
+let avisado = false;      // the list of towns is asked for once, on the first search
 function pintarBusqueda() {
   if ($('buscador').hidden) return;
   const texto = $('texto').value.trim();
@@ -489,9 +511,14 @@ function pintarBusqueda() {
   if (!datos) { nota.textContent = 'Cargando precios…'; return; }
   if (texto.length < 2) { nota.textContent = 'Por ejemplo: «Costco», «Eroski Leioa» o «Repsol Getxo».'; return; }
   indice ||= crearIndice(datos.estaciones);
-  const { resultados, falta } = buscarTexto(indice, texto, e => (centro ? distancia(centro, e) : 0));
-  const orden = centro ? 'de más cerca a más lejos' : 'sin ordenar por cercanía, porque no sé dónde estás';
+  if (!pueblos && !avisado) { avisado = true; cargarPueblos().then(pintarBusqueda); }
+  const { resultados, falta, sitio } = buscarTexto(indice, texto, e => (centro ? distancia(centro, e) : 0), t => {
+    const p = pueblos && puebloExacto(pueblos, t);
+    return p && { nombre: p.nombre, km: e => distancia(p, e) };
+  });
+  const orden = centro ? 'de más cerca a más lejos' : 'sin ordenar por cercanía';
   nota.textContent = !resultados.length ? `No encuentro ninguna gasolinera con «${texto}». Prueba con la marca o el pueblo.`
+    : sitio ? `No hay ninguna en ${sitio.nombre}. Estas son las más cercanas a ${sitio.nombre}:`
     : falta ? `No hay ninguna que coincida con «${texto}». Sin «${falta}» salen estas, ${orden}:`
       : `${resultados.length === 1 ? '1 gasolinera' : `${resultados.length} gasolineras`}${resultados.length > 1 ? `, ${orden}` : ''}:`;
   const c = ajustes.carburante;
@@ -500,7 +527,7 @@ function pintarBusqueda() {
     return el('li', {}, el('button', { type: 'button', onclick: () => { $('texto').blur(); irA('mapa'); abrirFicha(e, true); } },
       el('b', { textContent: marca(e.rotulo) }),
       el('span', { className: 'precio', textContent: c ? (e[c] ? euros(e[c]) : '–') : '' }),
-      el('span', { className: 'detalle' }, `${centro ? `${kms(km)} · ` : ''}${e.municipio} · ${bonito(e.direccion)} · `, el('span', { className: st.tipo, textContent: st.texto }))));
+      el('span', { className: 'detalle' }, `${sitio ? `a ${kms(km)} de ${sitio.nombre} · ` : centro ? `${kms(km)} · ` : ''}${e.municipio} · ${bonito(e.direccion)} · `, el('span', { className: st.tipo, textContent: st.texto }))));
   }));
   $('mas-encontradas').hidden = resultados.length <= verBusqueda;
 }
@@ -539,7 +566,8 @@ function elegirCarburante(c) {
   idOpcion = null;
   guardar();
   actualizar();
-  if (!elegida) encuadrar();
+  if (!centro && !ubicando) ubicar();
+  else if (!elegida) encuadrar();
 }
 document.querySelectorAll('[data-carburante]').forEach(b => b.addEventListener('click', () => elegirCarburante(b.dataset.carburante)));
 document.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => cambiarModo(b.dataset.modo)));
@@ -576,6 +604,7 @@ let ultimaCarga = Date.now();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (Date.now() - ultimaCarga > 30 * 60000) { ultimaCarga = Date.now(); cargarDatos(); } else pintarLista();
+  if (!centro && errorUbicacion && !ubicando) ubicar();   // back from changing the permission
 });
 
 // Back online: fetch new prices, and the map if it could not be shown.
@@ -589,7 +618,6 @@ window.addEventListener('online', () => {
 let avisoInstalar = null;
 function pintarInstalar() {
   const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  const esApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   $('instalar').hidden = instalada || !(esApple || esAndroid || avisoInstalar);
   const pasos = (...t) => el('ol', {}, ...t.map(x => el('li', { textContent: x })));
   $('pasos').replaceChildren(
@@ -608,5 +636,5 @@ pintarControles();
 pintarLista();
 crearMapa();
 cargarDatos();
-// If permission was already granted, go straight to the answer.
-navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted' && !centro) ubicar(); }).catch(() => {});
+// Ask for the location straight away; the very first time, after choosing the fuel.
+if (ajustes.carburante) ubicar();
