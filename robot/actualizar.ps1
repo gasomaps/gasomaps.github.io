@@ -21,12 +21,15 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $kRotulo = 'R' + [char]0xF3 + 'tulo'
 $kDireccion = 'Direcci' + [char]0xF3 + 'n'
 
-# Stations the Ministry places in the wrong spot: id = wrong lat, wrong lon, right lat, right lon.
-# Applied only while the Ministry keeps the wrong point, so its own fix wins.
-$Correcciones = @{
-  195 = 43.340389, -2.99475, 43.33919, -3.00847      # Moeve, Getxo: shown next to Eroski in Leioa. Right point: OpenStreetMap
+# posiciones.json: stations the Ministry places in the wrong spot, checked against OpenStreetMap and CartoCiudad.
+#   id: [wrong lat, wrong lon, right lat, right lon]   moved
+#   id: [lat, lon, 1 or 2]                             could not be confirmed (2 = probably far away)
+# Applied only while the Ministry keeps the same point, so its own fixes win.
+$Correcciones = @{}
+$rutaPos = Join-Path $PSScriptRoot 'posiciones.json'
+if (Test-Path $rutaPos) {
+  foreach ($p in ([IO.File]::ReadAllText($rutaPos) | ConvertFrom-Json).PSObject.Properties) { $Correcciones[[int]$p.Name] = $p.Value }
 }
-
 function ConvertTo-Numero($texto) {
   $n = 0.0
   $limpio = ([string]$texto).Trim().Replace(',', '.')
@@ -58,8 +61,11 @@ function Convert-Datos([string]$texto) {
     if ($e.'Tipo Venta' -ne 'P') { continue }          # P = open to the general public
     $lat = ConvertTo-Numero $e.Latitud
     $lon = ConvertTo-Numero $e.'Longitud (WGS84)'
+    $dudosa = 0
     $c = $Correcciones[[int]$e.IDEESS]
-    if ($c -and [Math]::Abs($lat - $c[0]) -lt 0.001 -and [Math]::Abs($lon - $c[1]) -lt 0.001) { $lat = $c[2]; $lon = $c[3] }
+    if ($c -and [Math]::Abs($lat - $c[0]) -lt 0.001 -and [Math]::Abs($lon - $c[1]) -lt 0.001) {
+      if ($c.Count -eq 4) { $lat = $c[2]; $lon = $c[3] } else { $dudosa = [int]$c[2] }
+    }
     if ($lat -lt 27 -or $lat -gt 44.5 -or $lon -lt -18.5 -or $lon -gt 4.6) { continue }
     $precios = foreach ($c in 'Precio Gasolina 95 E5', 'Precio Gasolina 98 E5', 'Precio Gasoleo A', 'Precio Gasoleo Premium') {
       $p = ConvertTo-Numero $e.$c
@@ -69,7 +75,7 @@ function Convert-Datos([string]$texto) {
     $filas.Add(@(
       [int]$e.IDEESS, ([string]$e.$kRotulo).Trim(), ([string]$e.$kDireccion).Trim(), ([string]$e.Municipio).Trim(),
       [string]$e.IDProvincia, [Math]::Round($lat, 5), [Math]::Round($lon, 5), ([string]$e.Horario).Trim(),
-      $precios[0], $precios[1], $precios[2], $precios[3], $(if ($e.Localidad -and $e.Localidad -ne $e.Municipio) { ([string]$e.Localidad).Trim() } else { '' })
+      $precios[0], $precios[1], $precios[2], $precios[3], $(if ($e.Localidad -and $e.Localidad -ne $e.Municipio) { ([string]$e.Localidad).Trim() } else { '' }), $dudosa
     ))
   }
   # A half-empty answer must never replace a good copy.
@@ -77,7 +83,7 @@ function Convert-Datos([string]$texto) {
   $salida = [ordered]@{
     fecha       = [string]$datos.Fecha
     descargado  = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)
-    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus,localidad'
+    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus,localidad,dudosa'
     estaciones  = $filas.ToArray()
   }
   return (ConvertTo-Json -InputObject $salida -Depth 4 -Compress)
