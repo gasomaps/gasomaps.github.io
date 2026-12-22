@@ -140,10 +140,7 @@ function mejores(cerca) {
 function rutas(e) {
   // When the official position looks wrong, let the maps app find the address instead.
   const d = e.dudosa ? encodeURIComponent(`gasolinera ${marca(e.rotulo)}, ${bonito(e.direccion)}, ${e.municipio}`) : `${e.lat},${e.lon}`;
-  const enlace = (href, texto) => el('a', { href, target: '_blank', rel: 'noopener', textContent: texto });
-  const google = enlace(`https://www.google.com/maps/dir/?api=1&destination=${d}&travelmode=driving`, esAndroid ? 'Cómo llegar' : 'Google Maps');
-  const apple = esAndroid ? null : enlace(`https://maps.apple.com/?daddr=${d}&dirflg=d`, 'Apple Maps');
-  return el('div', { className: 'rutas' }, apple, google);
+  return el('div', { className: 'rutas' }, el('a', { href: `https://www.google.com/maps/dir/?api=1&destination=${d}&travelmode=driving`, target: '_blank', rel: 'noopener', textContent: 'Cómo llegar' }));
 }
 
 function tarjetaVacia(titulo, texto, ...botones) {
@@ -509,7 +506,7 @@ function pintarBusqueda() {
   $('encontradas').replaceChildren();
   $('mas-encontradas').hidden = true;
   if (!datos) { nota.textContent = 'Cargando precios…'; return; }
-  if (texto.length < 2) { nota.textContent = 'Por ejemplo: «Costco», «Eroski Leioa» o «Repsol Getxo».'; return; }
+  if (texto.length < 2) { nota.textContent = ''; return; }
   indice ||= crearIndice(datos.estaciones);
   if (!pueblos && !avisado) { avisado = true; cargarPueblos().then(pintarBusqueda); }
   const { resultados, falta, sitio } = buscarTexto(indice, texto, e => (centro ? distancia(centro, e) : 0), t => {
