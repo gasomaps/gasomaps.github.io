@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gasomaps</title>
+  <meta name="apple-mobile-web-app-title" content="Gasomaps">
+  <meta name="description" content="Mapa de precios de todas las gasolineras de España y las más baratas cerca de ti.">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#eef2f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1817" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="lib/maplibre-gl.css">
+  <link rel="stylesheet" href="estilo.css">
+</head>
+<body data-vista="cerca">
+  <header>
+    <div class="nombre">Gasomaps</div>
+    <div class="carburantes" role="group" aria-label="Carburante">
+      <button type="button" data-carburante="g95">95</button>
+      <button type="button" data-carburante="g98">98</button>
+      <button type="button" data-carburante="diesel">Diésel</button>
+      <button type="button" data-carburante="dieselplus">Diésel premium</button>
+    </div>
+    <div class="radio">
+      <label for="radio">Radio</label>
+      <input id="radio" type="range" min="1" max="100" step="1">
+      <span class="km"><input id="km" type="number" inputmode="numeric" min="1" max="100" aria-label="Radio en kilómetros"> km</span>
+    </div>
+  </header>
+
+  <main>
+    <section id="cerca" aria-label="Más baratas cerca">
+      <div id="aviso" role="status" hidden></div>
+      <div id="resultado" aria-live="polite"></div>
+      <label class="opcion"><input type="checkbox" id="abiertas"> Ocultar las cerradas ahora</label>
+      <ol id="lista"></ol>
+      <button type="button" id="mas" class="secundario" hidden>Ver más</button>
+      <footer>
+        <p id="fecha"></p>
+        <p>Fuente: Ministerio para la Transición Ecológica y el Reto Demográfico. Distancias en línea recta. Los horarios no tienen en cuenta los festivos.</p>
+        <p>Tu ubicación se usa solo en este dispositivo: no se guarda ni se envía.</p>
+      </footer>
+    </section>
+
+    <section id="zona-mapa" aria-label="Mapa de gasolineras">
+      <div id="mapa"></div>
+      <div class="botones-mapa">
+        <button type="button" id="ubicar">Mi ubicación</button>
+        <button type="button" id="aqui">Buscar en esta zona</button>
+      </div>
+      <div class="leyenda" id="leyenda"></div>
+      <div id="ficha" hidden></div>
+    </section>
+  </main>
+
+  <nav aria-label="Vistas">
+    <button type="button" data-ir="cerca">Más baratas</button>
+    <button type="button" data-ir="mapa">Mapa</button>
+  </nav>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
