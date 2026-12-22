@@ -1,0 +1,36 @@
+name: Guardar copia semanal
+
+# GitHub turns off scheduled workflows after 60 days without activity in the repository.
+# A weekly copy of the prices keeps it active and refreshes the emergency copy.
+on:
+  schedule:
+    - cron: '23 5 * * 1' # Mondays, 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  copia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Traer los precios publicados
+        run: |
+          curl -fsS --retry 3 -o nuevo.json https://gasomaps.github.io/datos/precios.json
+          jq -e '(.estaciones | length) >= 9000 and (.fecha | length) > 0' nuevo.json > /dev/null
+          mv nuevo.json web/datos/precios.json
+      - name: Guardarlos en el repositorio
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add web/datos/precios.json
+          git diff --cached --quiet || { git commit -m 'Copia semanal de precios' && git push; }
+      - name: Mantener activas las tareas programadas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow enable publicar.yml
+          gh workflow enable mantener.yml
