@@ -1,0 +1,104 @@
+# Robot: downloads the Ministry's prices and saves a compact copy for the app.
+# Kept ASCII-only so Windows PowerShell 5.1 and pwsh 7 both read it correctly.
+param(
+  [string]$Salida = "$PSScriptRoot/../web/datos/precios.json",
+  # Copy already published; used when the Ministry is down.
+  [string]$CopiaPublicada = '',
+  [string[]]$Fuentes = @(
+    'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
+    'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/'
+  ),
+  [int]$Intentos = 3,
+  [int]$Pausa = 15,
+  [int]$MinimoEstaciones = 9000
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$inv = [Globalization.CultureInfo]::InvariantCulture
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$kRotulo = 'R' + [char]0xF3 + 'tulo'
+$kDireccion = 'Direcci' + [char]0xF3 + 'n'
+
+function ConvertTo-Numero($texto) {
+  $n = 0.0
+  $limpio = ([string]$texto).Trim().Replace(',', '.')
+  if ([double]::TryParse($limpio, [Globalization.NumberStyles]::Float, $inv, [ref]$n)) { return $n }
+  return 0.0
+}
+
+function Get-Texto([string]$url) {
+  $tmp = [IO.Path]::GetTempFileName()
+  try {
+    Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 90 -Headers @{ Accept = 'application/json' }
+    return [IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)
+  } finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+}
+
+function Convert-Datos([string]$texto) {
+  $datos = $texto | ConvertFrom-Json
+  if ($datos.ResultadoConsulta -ne 'OK') { throw "El Ministerio responde: $($datos.ResultadoConsulta)" }
+  if (-not $datos.Fecha) { throw 'Los datos no traen fecha' }
+  $filas = New-Object System.Collections.Generic.List[object]
+  foreach ($e in $datos.ListaEESSPrecio) {
+    if ($e.'Tipo Venta' -ne 'P') { continue }          # P = open to the general public
+    $lat = ConvertTo-Numero $e.Latitud
+    $lon = ConvertTo-Numero $e.'Longitud (WGS84)'
+    if ($lat -lt 27 -or $lat -gt 44.5 -or $lon -lt -18.5 -or $lon -gt 4.6) { continue }
+    $precios = foreach ($c in 'Precio Gasolina 95 E5', 'Precio Gasolina 98 E5', 'Precio Gasoleo A', 'Precio Gasoleo Premium') {
+      $p = ConvertTo-Numero $e.$c
+      if ($p -ge 0.4 -and $p -le 5) { $p } else { 0 }
+    }
+    if (($precios | Measure-Object -Sum).Sum -eq 0) { continue }
+    $filas.Add(@(
+      [int]$e.IDEESS, ([string]$e.$kRotulo).Trim(), ([string]$e.$kDireccion).Trim(), ([string]$e.Municipio).Trim(),
+      [string]$e.IDProvincia, [Math]::Round($lat, 5), [Math]::Round($lon, 5), ([string]$e.Horario).Trim(),
+      $precios[0], $precios[1], $precios[2], $precios[3]
+    ))
+  }
+  # A half-empty answer must never replace a good copy.
+  if ($filas.Count -lt $MinimoEstaciones) { throw "Solo llegan $($filas.Count) gasolineras; se descarta" }
+  $salida = [ordered]@{
+    fecha       = [string]$datos.Fecha
+    descargado  = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)
+    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus'
+    estaciones  = $filas.ToArray()
+  }
+  return (ConvertTo-Json -InputObject $salida -Depth 4 -Compress)
+}
+
+function Save-Copia([string]$json) {
+  $ruta = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Salida)
+  New-Item -ItemType Directory -Force -Path (Split-Path $ruta) | Out-Null
+  [IO.File]::WriteAllText($ruta, $json, $utf8)
+  Write-Host "Guardado: $([Math]::Round($json.Length / 1MB, 2)) MB"
+}
+
+for ($i = 1; $i -le $Intentos; $i++) {
+  foreach ($url in $Fuentes) {
+    try {
+      $json = Convert-Datos (Get-Texto $url)
+      Save-Copia $json
+      Write-Host "OK: precios nuevos de $url"
+      exit 0
+    } catch { Write-Host "Fallo (intento $i) $url -> $($_.Exception.Message)" }
+  }
+  if ($i -lt $Intentos) { Start-Sleep -Seconds $Pausa }
+}
+
+Write-Host 'El Ministerio no responde. Se mantiene la ultima copia guardada.'
+if ($CopiaPublicada) {
+  try {
+    $json = Get-Texto $CopiaPublicada
+    if (($json | ConvertFrom-Json).estaciones.Count -lt $MinimoEstaciones) { throw 'copia publicada incompleta' }
+    Save-Copia $json
+    Write-Host 'OK: se conserva la copia publicada'
+    exit 0
+  } catch {
+    $codigo = 0
+    if ($_.Exception.Response) { $codigo = [int]$_.Exception.Response.StatusCode }
+    # 404 = nothing published yet, so the copy that ships with the code is the newest one.
+    if ($codigo -ne 404) { Write-Host "Copia publicada ilegible: $($_.Exception.Message)"; exit 1 }
+  }
+}
+if (Test-Path $Salida) { Write-Host 'OK: se usa la copia incluida en el proyecto'; exit 0 }
+exit 1
