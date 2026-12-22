@@ -25,7 +25,8 @@ const esApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platf
 const ajustes = { carburante: '', modo: 'opciones', listaKm: 10, abiertas: true };
 try { Object.assign(ajustes, JSON.parse(localStorage.getItem('ajustes') || '{}')); } catch { /* private mode */ }
 if (!CARBURANTES[ajustes.carburante]) ajustes.carburante = '';
-if (ajustes.modo !== 'precio') ajustes.modo = 'opciones';
+// The app always opens on the best options, with the last fuel used.
+ajustes.modo = 'opciones';
 if (!DISTANCIAS.includes(ajustes.listaKm)) ajustes.listaKm = 10;
 delete ajustes.km;
 const guardar = () => { try { localStorage.setItem('ajustes', JSON.stringify(ajustes)); } catch { /* private mode */ } };
@@ -94,23 +95,42 @@ function distancia(a, b) {
   return 12742 * Math.asin(Math.sqrt(h));
 }
 
+let ultimaCarga = 0;
 async function cargarDatos() {
+  ultimaCarga = Date.now();
   errorDatos = false;
   const primera = !datos;
   try {
     const r = await fetch('datos/precios.json', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const j = await r.json();
-    const campos = j.campos.split(',');
-    indice = null;
-    datos = { ...j, estaciones: j.estaciones.map(f => Object.fromEntries(campos.map((c, i) => [c, f[i]]))) };
+    while (dedo) await new Promise(ok => setTimeout(ok, 200));   // never change the screen under a finger
+    // Same prices as before, or an older saved copy: keep what is on screen.
+    if (!datos || Date.parse(j.descargado) > Date.parse(datos.descargado)) {
+      const campos = j.campos.split(',');
+      indice = null;
+      datos = { ...j, estaciones: j.estaciones.map(f => Object.fromEntries(campos.map((c, i) => [c, f[i]]))) };
+      // The open card must show the new prices too.
+      if (elegida) elegida = datos.estaciones.find(e => e.id === elegida.id) || elegida;
+    }
   } catch (e) {
     console.error('No se pudieron cargar los precios', e);
     errorDatos = !datos;   // keep showing the prices we already have
   }
   pintarFecha();
   actualizar();
+  pintarBusqueda();
   if (primera) encuadrar();
+}
+
+// New prices are published every quarter of an hour. Once the ones on screen are that old, look for newer ones
+// every minute; if they are late, every five.
+function revisarPrecios(alVolver) {
+  if (document.hidden) return;
+  const min = 60000;
+  const edad = datos ? Date.now() - Date.parse(datos.descargado) : 15 * min;
+  const espera = edad < 15 * min ? 15 * min : alVolver || edad < 30 * min ? 0.8 * min : 4.8 * min;
+  if (Date.now() - ultimaCarga >= espera) cargarDatos();
 }
 
 function pintarFecha() {
@@ -779,20 +799,19 @@ $('aqui').addEventListener('click', () => {
 });
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => irA(b.dataset.ir)));
 // Coming back to the app later: refresh prices and opening status.
-let ultimaCarga = Date.now();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (yo) dejarDeVigilar(); return; }   // no tracking in the background
   if (yo) vigilar();
-  if (Date.now() - ultimaCarga > 30 * 60000) { ultimaCarga = Date.now(); cargarDatos(); } else pintarLista();
+  pintarLista();
+  revisarPrecios(true);
   if (!centro && errorUbicacion && !ubicando) ubicar();   // back from changing the permission
 });
 
-// In a car the app can stay open for hours.
-setInterval(() => { if (!document.hidden && Date.now() - ultimaCarga > 30 * 60000) { ultimaCarga = Date.now(); cargarDatos(); } }, 60000);
+// The app can stay open for hours: prices change without closing it.
+setInterval(revisarPrecios, 60000);
 
 // Back online: fetch new prices, and the map if it could not be shown.
 window.addEventListener('online', () => {
-  ultimaCarga = Date.now();
   cargarDatos();
   if (mapa && !mapa.getSource('gasolineras')) mapa.setStyle(estiloMapa(), { diff: false });
 });
