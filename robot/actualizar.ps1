@@ -30,6 +30,15 @@ $rutaPos = Join-Path $PSScriptRoot 'posiciones.json'
 if (Test-Path $rutaPos) {
   foreach ($p in ([IO.File]::ReadAllText($rutaPos) | ConvertFrom-Json).PSObject.Properties) { $Correcciones[[int]$p.Name] = $p.Value }
 }
+# Less common fuels: short key used by the app -> name in the official data.
+$Otros = [ordered]@{
+  dr  = "Precio Di$([char]0xE9)sel Renovable"; gr = 'Precio Gasolina Renovable'; p95 = 'Precio Gasolina 95 E5 Premium'
+  e10 = 'Precio Gasolina 95 E10'; e25 = 'Precio Gasolina 95 E25'; e85 = 'Precio Gasolina 95 E85'; e98 = 'Precio Gasolina 98 E10'
+  bd  = 'Precio Biodiesel'; bet = 'Precio Bioetanol'; glp = "Precio Gases licuados del petr$([char]0xF3)leo"
+  gnc = 'Precio Gas Natural Comprimido'; gnl = 'Precio Gas Natural Licuado'
+  bgc = 'Precio Biogas Natural Comprimido'; bgl = 'Precio Biogas Natural Licuado'
+  h2  = 'Precio Hidrogeno'; gob = 'Precio Gasoleo B'; adb = 'Precio Adblue'
+}
 function ConvertTo-Numero($texto) {
   $n = 0.0
   $limpio = ([string]$texto).Trim().Replace(',', '.')
@@ -72,10 +81,14 @@ function Convert-Datos([string]$texto) {
       if ($p -ge 0.4 -and $p -le 5) { $p } else { 0 }
     }
     if (($precios | Measure-Object -Sum).Sum -eq 0) { continue }
+    $extra = foreach ($k in $Otros.Keys) {
+      $bruto = $e.($Otros[$k])
+      if ($bruto) { $p = ConvertTo-Numero $bruto; if ($p -ge 0.2 -and $p -le 40) { "${k}:$($p.ToString($inv))" } }
+    }
     $filas.Add(@(
       [int]$e.IDEESS, ([string]$e.$kRotulo).Trim(), ([string]$e.$kDireccion).Trim(), ([string]$e.Municipio).Trim(),
       [string]$e.IDProvincia, [Math]::Round($lat, 5), [Math]::Round($lon, 5), ([string]$e.Horario).Trim(),
-      $precios[0], $precios[1], $precios[2], $precios[3], $(if ($e.Localidad -and $e.Localidad -ne $e.Municipio) { ([string]$e.Localidad).Trim() } else { '' }), $dudosa
+      $precios[0], $precios[1], $precios[2], $precios[3], $(if ($e.Localidad -and $e.Localidad -ne $e.Municipio) { ([string]$e.Localidad).Trim() } else { '' }), $dudosa, ($extra -join ';')
     ))
   }
   # A half-empty answer must never replace a good copy.
@@ -83,7 +96,7 @@ function Convert-Datos([string]$texto) {
   $salida = [ordered]@{
     fecha       = [string]$datos.Fecha
     descargado  = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)
-    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus,localidad,dudosa'
+    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus,localidad,dudosa,otros'
     estaciones  = $filas.ToArray()
   }
   return (ConvertTo-Json -InputObject $salida -Depth 4 -Compress)
