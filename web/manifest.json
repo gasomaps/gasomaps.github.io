@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Gasomaps",
+  "short_name": "Gasomaps",
+  "description": "Precios de todas las gasolineras de España y las mejores opciones cerca de ti.",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b3f3d",
+  "theme_color": "#0b3f3d",
+  "icons": [
+    { "src": "iconos/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

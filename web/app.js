@@ -74,7 +74,7 @@ async function cargarDatos() {
     datos = { ...j, estaciones: j.estaciones.map(f => Object.fromEntries(campos.map((c, i) => [c, f[i]]))) };
   } catch (e) {
     console.error('No se pudieron cargar los precios', e);
-    errorDatos = true;
+    errorDatos = !datos;   // keep showing the prices we already have
   }
   pintarFecha();
   actualizar();
@@ -368,8 +368,12 @@ function crearMapa() {
   }
   mapa.touchZoomRotate.disableRotation();
   mapa.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-  mapa.on('error', e => console.warn('Mapa:', e.error?.message));
-  mapa.on('style.load', capas);
+  mapa.on('error', e => {
+    console.warn('Mapa:', e.error?.message);
+    if (!mapa.getSource('gasolineras')) $('sin-mapa').hidden = false;
+  });
+  mapa.on('style.load', () => { $('sin-mapa').hidden = true; capas(); });
+  if (!navigator.onLine) $('sin-mapa').hidden = false;
   mapa.on('click', ev => {
     if (!mapa.getLayer('puntos')) return;
     const pin = ev.originalEvent.target.closest?.('.marca-mejor');
@@ -486,7 +490,31 @@ document.addEventListener('visibilitychange', () => {
   if (Date.now() - ultimaCarga > 30 * 60000) { ultimaCarga = Date.now(); cargarDatos(); } else pintarLista();
 });
 
+// Back online: fetch new prices, and the map if it could not be shown.
+window.addEventListener('online', () => {
+  ultimaCarga = Date.now();
+  cargarDatos();
+  if (mapa && !mapa.getSource('gasolineras')) mapa.setStyle(estiloMapa(), { diff: false });
+});
+
+// ---------- Install on the home screen ----------
+let avisoInstalar = null;
+function pintarInstalar() {
+  const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const esApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  $('instalar').hidden = instalada || !(esApple || esAndroid || avisoInstalar);
+  const pasos = (...t) => el('ol', {}, ...t.map(x => el('li', { textContent: x })));
+  $('pasos').replaceChildren(
+    avisoInstalar ? boton('Instalar Gasomaps', async () => { const a = avisoInstalar; avisoInstalar = null; await a.prompt(); pintarInstalar(); })
+      : esApple ? pasos('Abre esta página en Safari.', 'Toca Compartir, el cuadrado con una flecha hacia arriba. Si no lo ves, toca antes los tres puntos.', 'Elige «Añadir a pantalla de inicio» y toca «Añadir».')
+      : pasos('Abre esta página en Chrome.', 'Toca los tres puntos de arriba a la derecha.', 'Elige «Añadir a pantalla de inicio» o «Instalar aplicación».'));
+}
+window.addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); avisoInstalar = ev; pintarInstalar(); });
+window.addEventListener('appinstalled', () => { avisoInstalar = null; $('instalar').hidden = true; });
+navigator.serviceWorker?.register('sw.js').catch(e => console.warn('Sin modo sin conexión:', e.message));
+
 irA('cerca');
+pintarInstalar();
 pintarControles();
 pintarLista();
 crearMapa();

@@ -60,6 +60,12 @@ body[data-vista="cerca"] #zona-mapa { visibility: hidden; }
 .rutas a, .rutas button { flex: 1 1 auto; display: grid; place-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--linea); border-radius: 10px; background: transparent; color: inherit; font-weight: 600; text-decoration: none; white-space: nowrap; }
 
 #fecha { margin: 10px 0 0; color: var(--suave); font-size: 14px; }
+#instalar { margin-top: 14px; border: 1px solid var(--linea); border-radius: 12px; background: var(--caja); }
+#instalar summary { padding: 12px 14px; font-weight: 600; cursor: pointer; }
+#pasos { padding: 0 14px 14px; }
+#pasos ol { margin: 0; padding-left: 22px; }
+#pasos li { margin: 6px 0; }
+#pasos p { margin: 0; }
 .modos { display: flex; margin-bottom: 12px; padding: 3px; border: 1px solid var(--linea); border-radius: 10px; background: var(--caja); }
 .modos button { flex: 1; border: 0; border-radius: 7px; background: none; font-weight: 600; color: var(--suave); }
 .modos button[aria-pressed="true"] { background: var(--marca); color: var(--sobre-marca); }
@@ -84,6 +90,7 @@ footer p { margin: 0 0 8px; }
 
 #zona-mapa { position: relative; }
 #mapa { position: absolute; inset: 0; }
+#sin-mapa { position: absolute; left: 16px; right: 16px; top: 40%; margin: 0; padding: 14px; border: 1px solid var(--linea); border-radius: 12px; background: var(--caja); text-align: center; }
 .botones-mapa { position: absolute; top: 10px; left: 10px; right: 56px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
 .botones-mapa button { pointer-events: auto; padding: 0 14px; border: 1px solid var(--linea); border-radius: 10px; background: var(--caja); font-weight: 600; font-size: 15px; }
 .leyenda { position: absolute; left: 10px; bottom: 34px; display: flex; gap: 10px; padding: 6px 10px; border-radius: 8px; background: var(--caja); font-size: 13px; font-variant-numeric: tabular-nums; }

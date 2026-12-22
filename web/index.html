@@ -5,13 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Gasomaps</title>
   <meta name="apple-mobile-web-app-title" content="Gasomaps">
-  <meta name="description" content="Mapa de precios de todas las gasolineras de España y las más baratas cerca de ti.">
+  <meta name="description" content="Precios de todas las gasolineras de España y las mejores opciones cerca de ti.">
   <meta name="robots" content="noindex">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#eef2f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1817" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="icono.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="iconos/icono-180.png">
+  <link rel="manifest" href="manifest.json">
+  <meta property="og:title" content="Gasomaps">
+  <meta property="og:description" content="Precios de todas las gasolineras de España y las mejores opciones cerca de ti.">
+  <meta property="og:image" content="https://gasomaps.github.io/iconos/icono-512.png">
+  <meta property="og:url" content="https://gasomaps.github.io/">
   <link rel="stylesheet" href="lib/maplibre-gl.css">
   <link rel="stylesheet" href="estilo.css">
 </head>
@@ -42,6 +48,10 @@
       <ol id="lista"></ol>
       <button type="button" id="mas" class="secundario" hidden>Ver más</button>
       <p id="fecha"></p>
+      <details id="instalar" hidden>
+        <summary>Poner Gasomaps en tu móvil</summary>
+        <div id="pasos"></div>
+      </details>
       <footer>
         <p>Fuente: Ministerio para la Transición Ecológica y el Reto Demográfico. Distancias en línea recta. Los horarios no tienen en cuenta los festivos.</p>
         <p>Tu ubicación se usa solo en este dispositivo: no se guarda ni se envía.</p>
@@ -50,6 +60,7 @@
 
     <section id="zona-mapa" aria-label="Mapa de gasolineras">
       <div id="mapa"></div>
+      <p id="sin-mapa" role="status" hidden>El mapa necesita conexión a internet. La lista de gasolineras sí funciona.</p>
       <div class="botones-mapa">
         <button type="button" id="ubicar">Mi ubicación</button>
         <button type="button" id="aqui">Buscar en esta zona</button>
