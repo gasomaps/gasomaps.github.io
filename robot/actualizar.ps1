@@ -4,11 +4,13 @@ param(
   [string]$Salida = "$PSScriptRoot/../web/datos/precios.json",
   # Copy already published; used when the Ministry is down.
   [string]$CopiaPublicada = '',
+  # First our relay in Frankfurt (see puente/): the Ministry does not answer GitHub directly.
   [string[]]$Fuentes = @(
+    'https://gasomaps-puente.vercel.app/api/precios',
     'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
     'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/'
   ),
-  [int]$Intentos = 3,
+  [int]$Intentos = 2,
   [int]$Pausa = 15,
   [int]$MinimoEstaciones = 9000
 )
@@ -29,8 +31,15 @@ function ConvertTo-Numero($texto) {
 function Get-Texto([string]$url) {
   $tmp = [IO.Path]::GetTempFileName()
   try {
-    Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 90 -Headers @{ Accept = 'application/json' }
-    return [IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)
+    Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 45 -Headers @{ Accept = 'application/json' }
+    $bytes = [IO.File]::ReadAllBytes($tmp)
+    # The Frankfurt relay sends the data gzipped (first bytes 1F 8B).
+    if ($bytes.Length -gt 2 -and $bytes[0] -eq 0x1F -and $bytes[1] -eq 0x8B) {
+      $gz = New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(, $bytes)), [IO.Compression.CompressionMode]::Decompress)
+      $sr = New-Object IO.StreamReader($gz, [Text.Encoding]::UTF8)
+      try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    }
+    return [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
   } finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
 }
 
