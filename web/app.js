@@ -123,16 +123,16 @@ async function cargarDatos() {
   if (primera) encuadrar();
 }
 
-// New prices are published every quarter of an hour. Once the ones on screen are that old, look for newer ones
-// every minute; if they are late, every five.
+// New prices are published every quarter of an hour, sometimes in between too. Look for them every five
+// minutes; every minute when they are due, and straight away when coming back to the app.
+// If nothing changed the server answers with a few bytes.
 function revisarPrecios(alVolver) {
   if (document.hidden) return;
   const min = 60000;
   const edad = datos ? Date.now() - Date.parse(datos.descargado) : 15 * min;
-  const espera = edad < 15 * min ? 15 * min : alVolver || edad < 30 * min ? 0.8 * min : 4.8 * min;
-  if (Date.now() - ultimaCarga >= espera) cargarDatos();
+  const toca = edad >= 15 * min && edad < 30 * min;
+  if (Date.now() - ultimaCarga >= (alVolver || toca ? 0.8 : 4.8) * min) cargarDatos();
 }
-
 function pintarFecha() {
   if (!datos) return;
   const horas = (Date.now() - Date.parse(datos.descargado)) / 36e5;
