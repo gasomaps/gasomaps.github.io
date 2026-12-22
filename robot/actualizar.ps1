@@ -61,7 +61,7 @@ function Convert-Datos([string]$texto) {
     $filas.Add(@(
       [int]$e.IDEESS, ([string]$e.$kRotulo).Trim(), ([string]$e.$kDireccion).Trim(), ([string]$e.Municipio).Trim(),
       [string]$e.IDProvincia, [Math]::Round($lat, 5), [Math]::Round($lon, 5), ([string]$e.Horario).Trim(),
-      $precios[0], $precios[1], $precios[2], $precios[3]
+      $precios[0], $precios[1], $precios[2], $precios[3], $(if ($e.Localidad -and $e.Localidad -ne $e.Municipio) { ([string]$e.Localidad).Trim() } else { '' })
     ))
   }
   # A half-empty answer must never replace a good copy.
@@ -69,7 +69,7 @@ function Convert-Datos([string]$texto) {
   $salida = [ordered]@{
     fecha       = [string]$datos.Fecha
     descargado  = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)
-    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus'
+    campos      = 'id,rotulo,direccion,municipio,provincia,lat,lon,horario,g95,g98,diesel,dieselplus,localidad'
     estaciones  = $filas.ToArray()
   }
   return (ConvertTo-Json -InputObject $salida -Depth 4 -Compress)
