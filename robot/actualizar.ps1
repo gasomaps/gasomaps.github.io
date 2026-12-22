@@ -6,7 +6,8 @@ param(
   [string]$CopiaPublicada = '',
   # First our relay in Frankfurt (see puente/): the Ministry does not answer GitHub directly.
   [string[]]$Fuentes = @(
-    'https://gasomaps-puente.vercel.app/api/precios',
+    # The relay keeps each address for 15 minutes; one that changes every 10 always brings new prices.
+    "https://gasomaps-puente.vercel.app/api/precios?t=$([Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 600))",
     'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
     'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/'
   ),
